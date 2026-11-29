@@ -55,7 +55,7 @@ export function writeState(dir, uid, S) {
 
 // A day `n` days before today, local, as the app writes it. The coach reads only the last
 // MAX_WEEKS of history against the real clock, so a fixed date in the sample ages out of it.
-const daysAgo = n => { const d = new Date(); d.setDate(d.getDate() - n); return d.toLocaleDateString('sv-SE'); };
+export const daysAgo = n => { const d = new Date(); d.setDate(d.getDate() - n); return d.toLocaleDateString('sv-SE'); };
 /** The day of the sample's one workout and its later weigh-in: a few days ago. */
 export const SAMPLE_DAY = daysAgo(3);
 
