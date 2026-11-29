@@ -2242,7 +2242,9 @@ button.wl-summary{width:100%;padding:0 0 10px;text-align:start;border-radius:var
 .cu-tick{font-size:20px;flex:none;color:var(--label-3)}
 .cu-kit.on .cu-tick{color:var(--acc)}
 .cu-done{font-size:18px;flex:none;margin-inline-start:auto;color:var(--acc)}
-.yl-jump{position:sticky;top:var(--sat);box-shadow:0 calc(-1 * var(--sat)) 0 var(--bg);z-index:2;background:var(--bg);padding:6px 0;margin-bottom:4px}
+.yl-jump{position:sticky;top:var(--sat);z-index:2;background:var(--bg);padding:6px 0;margin-bottom:4px}
+/* Masks the status bar while the bar is stuck. Pinned to the screen: one that moved with the bar covered the header at rest. */
+.yl-jump::before{content:'';position:fixed;top:0;left:0;right:0;height:var(--sat);background:var(--bg)}
 .yl-sec{scroll-margin-top:calc(var(--sat) + 52px)}
 .yl-h{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:18px 0 8px}
 .yl-h h4.sec{margin:0}
