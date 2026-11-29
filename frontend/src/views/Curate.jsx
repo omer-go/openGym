@@ -2,19 +2,21 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useStore } from '../store/useStore.js'
 import { ADD_GROUPS } from '../lib/add-exercise.js'
-import { gymOf, gymRows, rowOn, flipRow, gymFit, saveGym, groupPool, progressOf, deckOf, rareKits, nextGroup, decide, onList, listOf, toggleListed, ROUNDS, inRound, roundCounts, roundDeck, verdictOf, SUBS, inSub, subCounts } from '../lib/curate.js'
+import { gymOf, gymRows, rowOn, flipRow, gymFit, saveGym, groupPool, progressOf, deckOf, rareKits, nextGroup, decide, onList, inList, listOf, toggleListed, ROUNDS, inRound, roundCounts, roundDeck, verdictOf, SUBS, inSub, subCounts } from '../lib/curate.js'
 import { activeProfile } from '../lib/equipment.js'
 import { isCustomEx } from '../lib/exercises.js'
 import { roleChips } from '../lib/muscle-roles.js'
 import { groupColor, mcStyle } from '../lib/muscle-colors.js'
-import { fmtNum } from '../lib/format.js'
+import { doneBest, doneExercises, lastDone } from '../lib/done-exercises.js'
+import { exCount, fmtDate, fmtNum } from '../lib/format.js'
 import { t, exerciseNameFor, exerciseNameClass } from '../lib/i18n.js'
 import { MUSCLE_NAME } from '../lib/muscles.js'
 import { tappable } from '../lib/use-sheet-keyboard.js'
 import { exerciseDetailSheet } from '../sheets.jsx'
 import { useMuscleRoles } from '../components/MuscleRoles.jsx'
 import { Ava } from '../components/AddExerciseSheet.jsx'
-import Media, { Thumb } from '../components/Media.jsx'
+import Media from '../components/Media.jsx'
+import { LoggedThumb, loggedTimes } from '../components/Logged.jsx'
 import Icon from '../components/Icon.jsx'
 import { Button } from '../components/ui.jsx'
 
@@ -37,7 +39,7 @@ export default function Curate() {
   const body = S.body === 'female' ? 'female' : 'male'
   // Each step has its own path, so Back (the header's, the phone's or a swipe from the edge) goes
   // up one step, never out of the deck: /library, the Exercises tab, is the groups (Your gym on a
-  // first visit, with no gym saved), /library/all every exercise to search (views/Library.jsx), /library/pick/gym Your gym, /library/pick/list Your list and
+  // first visit, with no gym saved), /library/all every exercise to search (views/Library.jsx), /library/done the ones you have logged (views/Done.jsx), /library/pick/gym Your gym, /library/pick/list Your list and
   // /library/pick/<group> its deck; ?kit=<id> deals the rarer ones of one kind of kit (rareKits),
   // ?all all of them, ?round=<id> goes through the group again (curate.js ROUNDS) and &sub=<id> only
   // its popular lifts or one kind of kit (SUBS). Going on to the next group
@@ -68,7 +70,7 @@ export default function Curate() {
 
   if (step === 'groups') return <>
     {head(t('Choose your exercises'), t('Your list starts with the most popular lifts. One-tap workouts pick from it. Swipe to drop or add lifts.'))}
-    <Groups S={S} have={have} body={body} onGym={() => nav('/library/pick/gym')} onList={() => nav('/library/pick/list')} onAll={() => nav('/library/all')} onGroup={id => nav(`/library/pick/${id}`)} />
+    <Groups S={S} have={have} body={body} onGym={() => nav('/library/pick/gym')} onList={() => nav('/library/pick/list')} onDone={() => nav('/library/done')} onAll={() => nav('/library/all')} onGroup={id => nav(`/library/pick/${id}`)} />
   </>
 
   if (!g) return null
@@ -108,24 +110,35 @@ function GymStep({ S, have, onSave }) {
   </>
 }
 
-// The muscle groups, each with how far along its common lifts are.
-function Groups({ S, have, body, onGym, onList, onAll, onGroup }) {
+// The muscle groups, each with how far along its common lifts are and how many of its lifts on
+// your list you have logged.
+function Groups({ S, have, body, onGym, onList, onDone, onAll, onGroup }) {
+  const done = doneExercises(S)
   const prog = useMemo(() => Object.fromEntries(ADD_GROUPS.map(g => {
-    const p = progressOf(S, groupPool(S, g.id, have))
-    return [g.id, p]
-  })), [S.favEx, S.skipEx, have, S.customEx])
+    const pool = groupPool(S, g.id, have)
+    return [g.id, { ...progressOf(S, pool), logged: pool.filter(ex => done.has(ex.id) && inList(S, ex)).length }]
+  })), [S.favEx, S.skipEx, have, S.customEx, done])
   const profile = activeProfile(S)
   const tile = g => { const p = prog[g.id]; return <button key={g.id} className="ax-gt mg" style={mcStyle(groupColor(g.id))} onClick={() => onGroup(g.id)}>
     <Ava slugs={g.m} body={body} />
     <span className="ax-m"><b>{t(g.n)}</b><span className="muted small">{p.left > 0 ? t('{0} to go', fmtNum(p.left)) : t('All done')}
-      {p.listed > 0 && ' · ' + t('{0} in your list', fmtNum(p.listed))}</span>
+      {p.listed > 0 && ' · ' + t('{0} in your list', fmtNum(p.listed))}
+      {p.logged > 0 && <> · <span className="accent">{t('{0} logged', fmtNum(p.logged))}</span></>}</span>
       <span className="cu-bar"><i style={{ width: Math.round(100 * (p.common - p.left) / Math.max(1, p.common)) + '%' }} /></span></span>
   </button> }
+  const logged = ADD_GROUPS.reduce((n, g) => n + prog[g.id].logged, 0)
   const listed = ADD_GROUPS.reduce((n, g) => n + prog[g.id].listed, 0)
   return <>
     <button className="cu-entry" onClick={onList}>
       <Icon name="list" />
-      <span className="ax-m"><b>{t('Your list')}</b><span className="muted small">{t('{0} lifts', fmtNum(listed))}</span></span>
+      <span className="ax-m"><b>{t('Your list')}</b><span className="muted small">{t('{0} lifts', fmtNum(listed))}
+        {logged > 0 && <> · <span className="accent">{t('{0} logged', fmtNum(logged))}</span></>}</span></span>
+      <Icon name="chevronRight" className="dim" />
+    </button>
+    <button className="cu-entry" onClick={onDone}>
+      <Icon name="history" />
+      <span className="ax-m"><b>{t('Exercises you’ve done')}</b><span className="muted small">{done.size
+        ? exCount(done.size) + ' · ' + t('last on {0}', fmtDate(lastDone(done))) : t('Nothing logged yet')}</span></span>
       <Icon name="chevronRight" className="dim" />
     </button>
     <button className="cu-entry" onClick={onGym}>
@@ -146,28 +159,35 @@ function Groups({ S, have, body, onGym, onList, onAll, onGroup }) {
 }
 
 // Your list whole: each group's lifts in the order a pile deals them, each taken off or put
-// back with one tap, a group's piles one tap away, and what you have dropped at the end.
+// back with one tap of its star, the ones you have logged checked, a group's piles one tap away, and what you have dropped at the end.
 function YourList({ S, update, have, head, onGroup }) {
   const groups = useMemo(() => listOf(S, have), [S.favEx, S.skipEx, S.customEx, have])
   const total = groups.reduce((n, g) => n + g.list.length, 0)
+  const done = doneExercises(S)
+  const loggedIn = list => list.filter(ex => done.has(ex.id)).length
+  const logged = groups.reduce((n, g) => n + loggedIn(g.list), 0)
   const dropped = groups.flatMap(g => g.dropped)
   const toggle = ex => update(s => { toggleListed(s, ex) })
   const jump = id => document.getElementById('yl-' + id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   const row = (ex, on) => <div key={ex.id} className="item" {...tappable(() => exerciseDetailSheet(ex))}>
-    <Thumb ex={ex} />
+    <LoggedThumb ex={ex} on={done.has(ex.id)} />
     <div className="grow"><div className={`tt ${exerciseNameClass(ex)}`}>{exerciseNameFor(ex)}</div>
-      <div className="ss capitalize">{t(MUSCLE_NAME[ex.tg] || ex.tg || ex.bp)} · {t(ex.eq)}</div></div>
+      <div className="ss capitalize">{t(MUSCLE_NAME[ex.tg] || ex.tg || ex.bp)} · {t(ex.eq)}</div>
+      {done.has(ex.id) && <div className="lg-say">{loggedTimes(done.get(ex.id).count)} · {fmtDate(done.get(ex.id).d)}</div>}</div>
     <button className={'yl-tog' + (on ? ' on' : '')} aria-pressed={on} aria-label={on ? t('Take off your list') : t('Put back on your list')}
-      onClick={e => { e.stopPropagation(); toggle(ex) }}><Icon name={on ? 'checkCircle' : 'plusCircle'} /></button>
+      onClick={e => { e.stopPropagation(); toggle(ex) }}><Icon name={on ? 'starFill' : 'star'} /></button>
   </div>
   return <>
-    {head(t('Your list'), t('{0} lifts. One-tap workouts and program days pick from these. Tap the tick to take one off.', fmtNum(total)))}
+    {head(t('Your list'), logged > 0
+      ? t('{0} lifts, {1} logged. One-tap workouts and program days pick from these. Tap the star to take one off.', fmtNum(total), fmtNum(logged))
+      : t('{0} lifts. One-tap workouts and program days pick from these. Tap the star to take one off.', fmtNum(total)))}
     <div className="chips yl-jump">
       {groups.map(g => <button key={g.id} className="chip nocap" onClick={() => jump(g.id)}>{t(g.n)} <span className="dim">{fmtNum(g.list.length)}</span></button>)}
       {dropped.length > 0 && <button className="chip nocap" onClick={() => jump('dropped')}>{t('Dropped')} <span className="dim">{fmtNum(dropped.length)}</span></button>}
     </div>
     {groups.map(g => <section key={g.id} id={'yl-' + g.id} className="yl-sec" style={mcStyle(groupColor(g.id))}>
-      <div className="yl-h"><h4 className="sec">{t(g.n)} <span className="dim">{fmtNum(g.list.length)}</span></h4>
+      <div className="yl-h"><h4 className="sec">{t(g.n)} <span className="dim">{fmtNum(g.list.length)}</span>
+        {loggedIn(g.list) > 0 && <span className="lg-say"> · {t('{0} logged', fmtNum(loggedIn(g.list)))}</span>}</h4>
         <Button size="sm" variant="tinted" icon="star" onClick={() => onGroup(g.id)}>{t('Swipe')}</Button></div>
       <div className="list">{g.list.length ? g.list.map(ex => row(ex, true)) : <div className="empty small">{t('Nothing on your list here yet.')}</div>}</div>
     </section>)}
@@ -270,7 +290,7 @@ function Deck({ S, update, group, have, all, kit, round, sub, onRound, onAll, on
     {rounds}
     {from && from !== group && <div className="cu-next small">{t('{0} done. On to {1}.', nameOf(from), nameOf(group))}</div>}
     <div className="cu-count muted small">{t('{0} to go', fmtNum(deck.length))}{sub ? ' · ' + t(SUBS.find(x => x.id === sub).n) : kit ? ' · ' + t(kits.find(k => k.id === kit)?.n || '') : !all && !round && p.rare > 0 && ' · ' + t('popular lifts first')}</div>
-    <Card key={ex.id} ex={ex} was={verdictOf(S, ex.id)} onVerdict={act} />
+    <Card key={ex.id} S={S} ex={ex} was={verdictOf(S, ex.id)} onVerdict={act} />
     <div className="cu-btns">
       <button className="cu-b" onClick={undo} disabled={!done.length} aria-label={t('Undo')}><Icon name="undo" /></button>
       <button className="cu-b lg drop" onClick={() => act('drop')} aria-label={t('Not for me')}><Icon name="xmark" /></button>
@@ -281,10 +301,14 @@ function Deck({ S, update, group, have, all, kit, round, sub, onRound, onAll, on
   </>
 }
 
-// A card: the animation, the name, the kit and the muscles it works. Dragged past FLING it
+// A card: the animation, the name, the kit, the muscles it works and, once you have logged it, how
+// often, when and your best. Dragged past FLING it
 // decides itself; let go short of that, it springs back.
-function Card({ ex, was, onVerdict }) {
+function Card({ S, ex, was, onVerdict }) {
   const roles = roleChips(useMuscleRoles(ex.id))
+  const logged = doneExercises(S).get(ex.id)
+  const best = useMemo(() => logged && doneBest(S, logged), [logged])
+  const unit = best && { weight: S.unit, reps: t('reps'), sec: 's', min: t('min') }[best.metric]
   const [d, setD] = useState(null)
   const from = useRef(null)
   const down = e => {
@@ -309,13 +333,16 @@ function Card({ ex, was, onVerdict }) {
   return <div className={'card cu-card' + (d ? ' drag' : '')} style={{ transform: d ? `translate(${x}px, ${Math.min(y, 0)}px) rotate(${x / 20}deg)` : undefined }}
     onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel}>
     {say && <span className={'cu-say ' + say}>{say === 'keep' ? t('Keep') : say === 'drop' ? t('Not for me') : t('Skip for now')}</span>}
-    <div className="cu-media"><Media ex={ex} /></div>
+    <div className="cu-media"><Media ex={ex} />
+      {logged && <span className="lg-pill"><Icon name="check" />{loggedTimes(logged.count)}</span>}</div>
     <div className={'cu-name ' + exerciseNameClass(ex)}>{exerciseNameFor(ex)}</div>
     <div className="cu-tags">
       {was && <span className={'tag ' + (was === 'keep' ? 'acc' : 'warn')}>{was === 'keep' ? t('Kept') : t('Dropped')}</span>}
       {isCustomEx(ex) ? null : onList(ex) ? <span className="tag acc">{t('Popular')}</span> : <span className="tag">{t('Variation')}</span>}
       <span className="tag nocap">{t(ex.eq)}</span>
     </div>
+    {logged && <div className="lg-say cu-logged">{best
+      ? t('Last {0} · best {1}', fmtDate(logged.d), fmtNum(best.best) + ' ' + unit) : t('Last {0}', fmtDate(logged.d))}</div>}
     {roles && <div className="cu-roles small">
       <span><b>{t('Targets')}</b> {roles.targets.map(m => t(m)).join(', ')}</span>
       {roles.helpers.length > 0 && <span className="muted"><b>{t('Helped by')}</b> {roles.helpers.map(m => t(m)).join(', ')}</span>}

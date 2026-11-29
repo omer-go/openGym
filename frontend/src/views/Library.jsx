@@ -4,10 +4,10 @@ import { useStore } from '../store/useStore.js'
 import { EXDB, BODYPARTS, allExercises, equipmentOf, byCategory, searchExercises, similarExercises } from '../lib/exercises.js'
 import { MUSCLE_NAME } from '../lib/muscles.js'
 import { activeProfile, exAvailable } from '../lib/equipment.js'
-import { bestWeightFor } from '../lib/history.js'
+import { doneExercises } from '../lib/done-exercises.js'
 import { fmtNum, exCount } from '../lib/format.js'
 import { t, tn, exerciseNameFor, exerciseNameClass } from '../lib/i18n.js'
-import { Thumb } from '../components/Media.jsx'
+import { LoggedThumb, loggedTimes } from '../components/Logged.jsx'
 import { exerciseDetailSheet, addToRoutineSheet, customExSheet } from '../sheets.jsx'
 import Icon from '../components/Icon.jsx'
 import ExerciseViewToggle from '../components/ExerciseViewToggle.jsx'
@@ -20,6 +20,8 @@ import { isSkipped, skipIds } from '../lib/skipped.js'
 
 // The body-part row's "Not suggested" scope.
 const SKIPPED = '⊘'
+// And its "Logged" one: what you have done, whatever the equipment profile.
+const LOGGED = '✓'
 
 export default function Library() {
   const nav = useNavigate()
@@ -39,12 +41,15 @@ export default function Library() {
   // "Not suggested" sits in the body-part row as one more scope: the exercises you asked to be
   // left out of suggestions (lib/skipped.js), a tap from each one's "Suggest again".
   const skipCount = skipIds(S).length
-  const inScope = e => (bp === SKIPPED ? isSkipped(S, e.id) : !bp || e.bp === bp)
+  const done = doneExercises(S)
+  const loggedCount = useMemo(() => allExercises(S).filter(e => done.has(e.id)).length, [done, S.customEx])
+  const inScope = e => (bp === SKIPPED ? isSkipped(S, e.id) : bp === LOGGED ? done.has(e.id) : !bp || e.bp === bp)
   const inPart = searchExercises(allExercises(S).filter(inScope), q)
   // Kind of exercise (strength, stretching, cardio...), the same fallback as equipment below: a
   // choice the search or body part has narrowed away is ignored for now, never a dead end.
   const { opts: catOpts, on: catOn, list: base } = byCategory(inPart, cat)
-  const eqFiltered = (profile && !showAll) ? base.filter(e => exAvailable(S, e)) : base
+  const byGym = profile && !showAll && bp !== LOGGED
+  const eqFiltered = byGym ? base.filter(e => exAvailable(S, e)) : base
   const eqOpts = equipmentOf(eqFiltered)
   // Drop the equipment filter if the search narrowed it away, so you never hit a dead end.
   const eqOn = eqOpts.includes(eq) ? eq : ''
@@ -65,15 +70,14 @@ export default function Library() {
   // Worked out a beat behind the typing (useDeferredValue): the list itself never waits for it.
   const qLate = useDeferredValue(q)
   const similar = q.trim() && qLate === q && f.length <= shown
-    ? similarExercises(allExercises(S).filter(e => inScope(e) && (!profile || showAll || exAvailable(S, e))), q, f, f.length ? 12 : 30)
+    ? similarExercises(allExercises(S).filter(e => inScope(e) && (!byGym || exAvailable(S, e))), q, f, f.length ? 12 : 30)
     : []
   const row = e => {
-    const best = bestWeightFor(S, e.id)
+    const logged = done.get(e.id)
     return <div key={e.id} className="item" {...tappable(() => exerciseDetailSheet(e))}>
-      <Thumb ex={e} />
-      <div className="grow"><div className={`tt ${exerciseNameClass(e)}`}>{isFav(S, e.id) && <Icon name="starFill" className="fav-star" />}{exerciseNameFor(e)}</div><div className="ss capitalize">{t(MUSCLE_NAME[e.tg] || e.tg || e.bp)} · {t(e.eq)}</div></div>
+      <LoggedThumb ex={e} on={!!logged} />
+      <div className="grow"><div className={`tt ${exerciseNameClass(e)}`}>{isFav(S, e.id) && <Icon name="starFill" className="fav-star" />}{exerciseNameFor(e)}</div><div className="ss capitalize">{t(MUSCLE_NAME[e.tg] || e.tg || e.bp)} · {t(e.eq)}{logged && <span className="lg-say"> · {loggedTimes(logged.count)}</span>}</div></div>
       {isSkipped(S, e.id) && <span className="tag nocap">{t('Not suggested')}</span>}
-      {best > 0 && <span className="tag acc">{fmtNum(best)}</span>}
       <Button size="sm" variant="tinted" icon="plus" onClick={ev => { ev.stopPropagation(); addToRoutineSheet(e) }}>{t('Plan')}</Button>
     </div>
   }
@@ -91,7 +95,7 @@ export default function Library() {
       {narrowed && <span className="search-count" role="status" aria-label={exCount(f.length)}>{fmtNum(f.length)}</span>}
       {q && <button className="clear" onClick={() => { setQ(''); setShown(40) }} aria-label={t('Clear')}><Icon name="xmark" /></button>}</div>
       <ExerciseViewToggle /></div>
-    {profile && <div className="small dim row" style={{ margin: '-4px 2px 10px', gap: 6, alignItems: 'center' }}>
+    {profile && bp !== LOGGED && <div className="small dim row" style={{ margin: '-4px 2px 10px', gap: 6, alignItems: 'center' }}>
       <Icon name="kettlebell" style={{ fontSize: 13 }} />
       {showAll ? t('Showing all equipment') : t('Showing what you have in "{0}"', profile.name)}
       <button className="chip nocap" style={{ marginInlineStart: 'auto', padding: '3px 10px', fontSize: 12 }} onClick={() => setShowAll(v => !v)}>
@@ -103,6 +107,7 @@ export default function Library() {
         the choice. "All" clears it, since it spans every body part. */}
     <div className="chips" ref={bpStrip} style={{ marginBottom: eqOpts.length > 1 || catOpts.length > 1 ? 8 : 12 }}>
       <button className={'chip nocap' + (!bp ? ' on' : '')} onClick={() => { setBp(''); setEq(''); setShown(40) }}>{t('All')}</button>
+      {(loggedCount > 0 || bp === LOGGED) && <button className={'chip nocap' + (bp === LOGGED ? ' on' : '')} onClick={() => { setBp(LOGGED); setEq(''); setShown(40) }}>{t('Logged')} <span className="dim">{fmtNum(loggedCount)}</span></button>}
       {BODYPARTS.map(b => <button key={b} className={'chip' + (bp === b ? ' on' : '')} onClick={() => { setBp(b); setShown(40) }}>{t(b)}</button>)}
       {(skipCount > 0 || bp === SKIPPED) && <button className={'chip ic nocap' + (bp === SKIPPED ? ' on' : '')} onClick={() => { setBp(SKIPPED); setEq(''); setShown(40) }}><Icon name="eyeSlash" /> {t('Not suggested')}</button>}
     </div>

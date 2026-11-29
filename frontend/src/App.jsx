@@ -36,6 +36,7 @@ import Workout from './views/Workout.jsx'
 import Stats from './views/Stats.jsx'
 import History from './views/History.jsx'
 import Library from './views/Library.jsx'
+import Done from './views/Done.jsx'
 import Muscles from './views/Muscles.jsx'
 import Curate from './views/Curate.jsx'
 import StructuralBalance from './views/StructuralBalance.jsx'
@@ -211,6 +212,7 @@ function Shell() {
               <Route path="/history" element={<History />} />
               <Route path="/library" element={<Curate />} />
               <Route path="/library/all" element={<Library />} />
+              <Route path="/library/done" element={<Done />} />
               <Route path="/muscles" element={<Muscles />} />
               <Route path="/library/pick" element={<Navigate to="/library" replace />} />
               <Route path="/library/pick/:group" element={<Curate />} />

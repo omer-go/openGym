@@ -1065,7 +1065,7 @@ function ExerciseDetail({ ex, close }) {
     {light && <div className="small row" style={{ marginBottom: 6, gap: 5, alignItems: 'flex-start' }}><Icon name="dumbbell" style={{ fontSize: 14, color: 'var(--orange)', marginTop: 2 }} /><span>{t('Left out of one-tap workouts.')} {outgrownWhy(st, light)}</span></div>}
     {best > 0 && <div className="small row" style={{ marginBottom: 6, gap: 5 }}><Icon name="trophy" style={{ fontSize: 14, color: 'var(--yellow)' }} />{t('Best:')} <b className="accent" style={{ whiteSpace: 'nowrap' }}>{fmtNum(best)} {st.unit}</b>{last ? ` · ${t('last')} ${fmtDate(last.d)}: ${last.sets.map(s => setLabel(ex.id, s, last.target, speedUnitOf(st))).join(', ')}` : ''}</div>}
     <Button variant="primary" icon="plus" style={{ margin: '10px 0 4px' }} onClick={() => addToRoutineSheet(ex)}>{t('Add to my plan')}</Button>
-    {last && <Button icon="history" style={{ marginTop: 4 }} onClick={() => exerciseHistorySheet(ex.id)}>{t('History')}</Button>}
+    {last && <Button icon="history" style={{ marginTop: 4 }} onClick={() => exerciseHistorySheet(ex.id, { about: false })}>{t('History')}</Button>}
     <Button icon={skipped ? 'eye' : 'eyeSlash'} style={{ marginTop: 4 }} onClick={() => toggleSkipExercise(ex)}>{skipped ? t('Suggest again') : t('Don’t suggest')}</Button>
     {isCustomEx(ex) && <div className="row" style={{ gap: 8, marginTop: 8 }}>
       <Button icon="pencil" style={{ flex: 1 }} onClick={() => { close(); customExSheet(ex) }}>{t('Edit')}</Button>
@@ -1104,7 +1104,8 @@ export const exerciseDetailSheet = ex => ui().openSheet(close => <ExerciseDetail
 // without leaving the workout for Stats. Derived once per log change — the sheet re-renders on
 // every store tick while a session runs, and LineChart drops its hover whenever `points`
 // changes identity, so a series rebuilt per render would lose the tooltip under your finger.
-function ExerciseHistory({ exId }) {
+// `about` offers the exercise's own details at the end; from those details it would only lead back.
+function ExerciseHistory({ exId, about }) {
   const st = useStore(s => s.S)
   const ex = exOr(exId)
   const h = useMemo(() => exerciseHistory(st, exId), [st.workouts, exId])
@@ -1144,9 +1145,10 @@ function ExerciseHistory({ exId }) {
         {s.value != null && s.value > 0 && <b className="accent nocap" style={{ whiteSpace: 'nowrap' }}>{fmtNum(s.value)} {unit}</b>}
       </div>)}
     </div>
+    {about && !ex.missing && <Button icon="info" style={{ marginTop: 12 }} onClick={() => exerciseDetailSheet(ex)}>{t('About this exercise')}</Button>}
   </>
 }
-export const exerciseHistorySheet = exId => ui().openSheet(close => <ExerciseHistory exId={exId} close={close} />)
+export const exerciseHistorySheet = (exId, { about = true } = {}) => ui().openSheet(() => <ExerciseHistory exId={exId} about={about} />)
 
 /* ============================ add to routine ============================ */
 function AddToRoutine({ ex, close }) {

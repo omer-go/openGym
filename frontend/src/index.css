@@ -2249,6 +2249,22 @@ button.wl-summary{width:100%;padding:0 0 10px;text-align:start;border-radius:var
 .yl-tog{flex:none;display:grid;place-items:center;width:40px;height:40px;font-size:24px;color:var(--label-3)}
 .yl-tog.on{color:var(--mc,var(--acc))}
 .yl-tog:active{opacity:.6}
+/* An exercise you have logged (components/Logged.jsx): the check on its picture, the words beside it. */
+.lg-th{position:relative;flex:none;display:block}
+.lg-th .thumb{display:block}
+.lg-th .thumb-x{display:flex}
+.ex-grid .item .lg-th{width:100%}
+.lg-ck{position:absolute;inset-inline-end:-6px;bottom:-5px;display:grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--acc);color:var(--on-acc);border:2px solid var(--surface);font-size:12px}
+.lg-ck svg,.lg-pill svg{stroke-width:3.4}
+.lg-say{color:var(--acc);text-transform:none;font-size:13px;font-weight:500}
+.lg-pill{position:absolute;top:10px;inset-inline-end:10px;display:inline-flex;align-items:center;gap:5px;padding:5px 12px 5px 8px;border-radius:99px;background:var(--acc);color:var(--on-acc);font-size:14px;font-weight:600;pointer-events:none}
+.cu-logged{margin:0 2px 8px}
+/* Exercises you've done (views/Done.jsx). */
+.dn-by{margin:10px 0}
+.dn-sec{margin-top:16px}
+.dn-best{flex:none;display:flex;flex-direction:column;align-items:flex-end;line-height:1.2}
+.dn-best b{font-weight:600;font-size:15px}
+.dn-best span{font-size:12px;color:var(--label-3)}
 .cu-bar{display:block;height:4px;border-radius:2px;background:var(--surface-2);overflow:hidden}
 .cu-bar i{display:block;height:100%;background:var(--mc,var(--acc))}
 .cu-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px;padding:10px 12px;background:var(--surface);border-radius:var(--r-lg);box-shadow:0 4px 16px rgba(0,0,0,.12)}
@@ -2259,7 +2275,7 @@ button.wl-summary{width:100%;padding:0 0 10px;text-align:start;border-radius:var
 .cu-next{text-align:center;color:var(--acc);font-weight:600;margin:-6px 0 8px}
 .cu-card{position:relative;touch-action:none;user-select:none;cursor:grab;transition:transform .2s ease;padding:12px}
 .cu-card.drag{transition:none;cursor:grabbing}
-.cu-media{border-radius:var(--r-md,12px);overflow:hidden}
+.cu-media{position:relative;border-radius:var(--r-md,12px);overflow:hidden}
 /* The animation gives way to the rows above it and the buttons below, so the buttons stay
    above the tab bar on a short screen or with large text. */
 .cu-media .exmedia{margin-bottom:0}
