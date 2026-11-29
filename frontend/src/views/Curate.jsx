@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useStore } from '../store/useStore.js'
+import { useUI } from '../store/useUI.js'
 import { ADD_GROUPS } from '../lib/add-exercise.js'
 import { gymOf, gymRows, rowOn, flipRow, gymFit, saveGym, groupPool, progressOf, deckOf, rareKits, nextGroup, decide, onList, inList, listOf, toggleListed, ROUNDS, inRound, roundCounts, roundDeck, verdictOf, SUBS, inSub, subCounts } from '../lib/curate.js'
 import { activeProfile } from '../lib/equipment.js'
@@ -11,12 +12,14 @@ import { doneBest, doneExercises, lastDone } from '../lib/done-exercises.js'
 import { exCount, fmtDate, fmtNum } from '../lib/format.js'
 import { t, exerciseNameFor, exerciseNameClass } from '../lib/i18n.js'
 import { MUSCLE_NAME } from '../lib/muscles.js'
+import { workoutControls } from '../lib/workout-controls.js'
 import { tappable } from '../lib/use-sheet-keyboard.js'
 import { exerciseDetailSheet } from '../sheets.jsx'
 import { useMuscleRoles } from '../components/MuscleRoles.jsx'
 import { Ava } from '../components/AddExerciseSheet.jsx'
 import Media from '../components/Media.jsx'
 import { LoggedThumb, loggedTimes } from '../components/Logged.jsx'
+import SwipeRow from '../components/SwipeRow.jsx'
 import Icon from '../components/Icon.jsx'
 import { Button } from '../components/ui.jsx'
 
@@ -169,6 +172,22 @@ function YourList({ S, update, have, head, onGroup }) {
   const dropped = groups.flatMap(g => g.dropped)
   const toggle = ex => update(s => { toggleListed(s, ex) })
   const jump = id => document.getElementById('yl-' + id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  // Swipe (Settings: Swipe actions): toward the start takes the lift off your list, with an Undo,
+  // which leaves a choice made since (the star, a deck) alone; nothing on the other side. The star
+  // is the keyboard's way to the same. No closeKey: a row is keyed by its lift.
+  const swipe = workoutControls(S).swipeSets
+  const takeOff = ex => {
+    const was = verdictOf(useStore.getState().S, ex.id)
+    update(s => { if (inList(s, ex)) toggleListed(s, ex) })
+    const now = verdictOf(useStore.getState().S, ex.id)
+    useUI.getState().toast(t('“{0}” is off your list.', exerciseNameFor(ex)), {
+      action: t('Undo'),
+      onAction: () => update(s => { if (verdictOf(s, ex.id) === now) decide(s, ex.id, was) }),
+    })
+  }
+  const listed = ex => (swipe
+    ? <SwipeRow key={ex.id} className="swrow-item" deleteLabel={t('Remove')} deleteIcon="minus" onDelete={() => takeOff(ex)}>{row(ex, true)}</SwipeRow>
+    : row(ex, true))
   const row = (ex, on) => <div key={ex.id} className="item" {...tappable(() => exerciseDetailSheet(ex))}>
     <LoggedThumb ex={ex} on={done.has(ex.id)} />
     <div className="grow"><div className={`tt ${exerciseNameClass(ex)}`}>{exerciseNameFor(ex)}</div>
@@ -189,7 +208,7 @@ function YourList({ S, update, have, head, onGroup }) {
       <div className="yl-h"><h4 className="sec">{t(g.n)} <span className="dim">{fmtNum(g.list.length)}</span>
         {loggedIn(g.list) > 0 && <span className="lg-say"> · {t('{0} logged', fmtNum(loggedIn(g.list)))}</span>}</h4>
         <Button size="sm" variant="tinted" icon="star" onClick={() => onGroup(g.id)}>{t('Swipe')}</Button></div>
-      <div className="list">{g.list.length ? g.list.map(ex => row(ex, true)) : <div className="empty small">{t('Nothing on your list here yet.')}</div>}</div>
+      <div className="list">{g.list.length ? g.list.map(listed) : <div className="empty small">{t('Nothing on your list here yet.')}</div>}</div>
     </section>)}
     {dropped.length > 0 && <section id="yl-dropped" className="yl-sec">
       <div className="yl-h"><h4 className="sec">{t('Dropped')} <span className="dim">{fmtNum(dropped.length)}</span></h4></div>

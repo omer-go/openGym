@@ -11,7 +11,7 @@ export const WC_DEFAULT = Object.freeze({
   exerciseChips: true,    // the numbered chip per exercise at the top of the workout (#323); one row
                           // of fixed height that replaces the "Exercise 2 / 5" line in Cards and Focus
   swipeSets: true,        // swipe actions: a set row (start deletes with Undo, end copies) and, despite the
-                          // name, Plan's routines, loop and routine exercises too (Settings: "Swipe actions")
+                          // name, Plan's routines, loop and routine exercises and Your list too (Settings: "Swipe actions")
 })
 
 export function workoutControls(S) {
