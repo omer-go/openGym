@@ -529,8 +529,8 @@ describe('planner', () => {
 
   // The families of a group that take turns from one workout to the next, with your history:
   // the shoulders' side, rear, side, press; the chest's upper and mid/lower halves; the abs'
-  // flexion, rotation and bracing; and the small muscles in pairs, calves and traps, then leg
-  // extension and forearms. Each day here is logged before the next is built.
+  // flexion, rotation and bracing; and the small muscles, calves, traps, leg extension and
+  // forearms, two a workout. Each day here is logged before the next is built.
   describe('taking turns within a group', () => {
     const goals = { chest: 8, back: 8, shoulders: 6, biceps: 6, triceps: 6, abs: 4, quads: 8, hamstrings: 6, calves: 4, forearms: 2 }
     const DAILY = ['chest', 'back', 'quads', 'hamstrings', 'shoulders', 'biceps', 'triceps', 'abs']
@@ -593,24 +593,79 @@ describe('planner', () => {
       }
       expect(checked).toBeGreaterThan(1)
     })
-    it('takes the small muscles in pairs, a calf raise one workout and a leg extension and a wrist curl the next', () => {
+    // The small muscles of a day, by movement: its leg extension, wrist curl, calf raise and shrug.
+    const SMALL_OF = { calf: 'calves', seatedcalf: 'calves', shrug: 'traps', legext: 'legext', wrist: 'forearms', grip: 'forearms' }
+    const smallOf = d => d.items.filter(i => i.turn).map(i => SMALL_OF[moveOf(row(i.ex.id))])
+    // A day with room for two more accessories than the level's, as a longer session has, and
+    // the minutes for them past the big lifts' fourth sets.
+    const LONG = { moreAcc: 2, minutes: 120 }
+    const withShrug = [...pool, '0095']
+    // The day each small muscle was last done, by lift.
+    const CALF = '0605', SHRUG = '0095', EXT = '0585', WRIST = '0126'
+    const at = (calf, shrug, ext, wrist) => ({ [CALF]: calf, [SHRUG]: shrug, [EXT]: ext, [WRIST]: wrist })
+
+    it('takes two small muscles a workout, the ones done longest ago, so all four come round', () => {
       for (const seed of [1, 2, 3]) {
-        // A day with room for two more accessories than the level's, as a longer session has, and
-        // the minutes for them past the big lifts' fourth sets.
-        const smalls = days(seed, 4, { moreAcc: 2, minutes: 105 }).map(d => d.items.filter(i => i.turn).map(i => moveOf(row(i.ex.id))))
-        expect(smalls[0], `seed ${seed}`).toEqual(['calf'])
-        expect(smalls[2], `seed ${seed}`).toEqual(['seatedcalf'])
-        for (const k of [1, 3]) {
-          expect(smalls[k][0], `seed ${seed}`).toBe('legext')
-          expect(['wrist', 'grip'], `seed ${seed}`).toContain(smalls[k][1])
-        }
+        const got = days(seed, 4, { ...LONG, pool: withShrug }).map(smallOf)
+        expect(got, `seed ${seed}`).toEqual([['calves', 'traps'], ['legext', 'forearms'], ['calves', 'traps'], ['legext', 'forearms']])
       }
     })
-    it('leaves the other pair out: no calf raise on a leg extension day', () => {
+    it('counts each small muscle on its own day: any two may share a workout', () => {
+      const last = at('2026-11-20', '2026-11-10', '2026-11-22', '2026-11-12')
+      expect(smallOf(day({ seed: 1, pattern: 'hpress', last, ...LONG, pool: withShrug }))).toEqual(['traps', 'forearms'])
+    })
+    it('passes over a small muscle you do not train or have no lift for, and holds it no place', () => {
+      const { forearms: _, ...noForearms } = goals
+      const last = at('2026-11-20', '2026-11-12', '2026-11-22')
+      expect(smallOf(day({ seed: 1, pattern: 'hpress', last, ...LONG, pool: withShrug, groups: Object.keys(noForearms), goals: noForearms }))).toEqual(['traps', 'calves'])
+      const noShrug = withShrug.filter(id => moveOf(row(id)) !== 'shrug')
+      expect(smallOf(day({ seed: 1, pattern: 'hpress', last: at('2026-11-20', '', '2026-11-22', '2026-11-12'), ...LONG, pool: noShrug }))).toEqual(['forearms', 'calves'])
+    })
+    it('leaves out the small muscles that wait: no calf raise on a leg extension day', () => {
       for (const seed of [1, 2, 3]) {
-        const [, second] = days(seed, 2)
+        const [, second] = days(seed, 2, { ...LONG, pool: withShrug })
         expect(second.items.filter(i => i.ex.p.includes('calves')), `seed ${seed}`).toEqual([])
       }
+    })
+    it('makes room for the first in line out of the other lifts\u2019 sets, and for the second only if there is time', () => {
+      const last = at('2026-11-20', '2026-11-10', '2026-11-22', '2026-11-12')
+      for (const pattern of PATTERNS) {
+        const at = minutes => day({ seed: 1, pattern, last, moreAcc: 2, minutes, pool: withShrug })
+        // 72 minutes are full before the small muscles, with sets to spare for one of them or both.
+        expect(smallOf(at(72)), pattern).toEqual(['traps'])
+        expect(smallOf(at(100)), pattern).toEqual(['traps', 'forearms'])
+        // Too short to hold it even with every other lift at its fewest sets.
+        expect(smallOf(at(54)), pattern).toEqual([])
+      }
+    })
+    it('gives the first in line its place again the workout after one that missed it', () => {
+      // No minutes for it, then plenty.
+      const last = at('2026-11-20', '2026-11-10', '2026-11-22', '2026-11-12')
+      const missed = day({ seed: 1, pattern: 'squat', last, pool: withShrug, minutes: 30 })
+      expect(smallOf(missed)).toEqual([])
+      const next = { ...last }
+      for (const i of missed.items) next[i.ex.id] = '2026-11-25'
+      expect(smallOf(day({ seed: 1, pattern: 'hpress', last: next, ...LONG, pool: withShrug }))[0]).toBe('traps')
+    })
+
+    // A list with an upright row, a Cuban press and no other lift for the side delts.
+    const isSide = id => (partCreditOf({ id })['Side delts'] || 0) >= 1
+    const noSide = withShrug.filter(id => !isSide(id))
+    it('takes an upright row for the side delts\u2019 turn with your history, and no shrug that day', () => {
+      const last = at('2026-11-20', '2026-11-10', '2026-11-22', '2026-11-12')
+      const d = day({ seed: 1, pattern: 'hpress', last, ...LONG, pool: [...noSide, '0120'] })
+      expect(acc(d, 'shoulders').map(i => i.ex.id)).toEqual(['0120'])
+      expect(smallOf(d)).not.toContain('traps')
+      // Without it, the shrug whose turn it is.
+      expect(smallOf(day({ seed: 1, pattern: 'hpress', last, ...LONG, pool: withShrug }))).toContain('traps')
+    })
+    it('takes no upright row without your history, and never a Cuban press', () => {
+      const p = [...noSide, '0120']
+      expect(day({ seed: 1, pattern: 'hpress', ...LONG, pool: p }).items.map(i => i.ex.id)).not.toContain('0120')
+      const cuban = EXDB.filter(e => /cuban press/i.test(e.n)).map(e => e.id)
+      expect(cuban.length).toBeGreaterThan(0)
+      const d = day({ seed: 1, pattern: 'hpress', last: { '0605': '2026-11-20' }, ...LONG, pool: [...noSide, ...cuban] })
+      expect(d.items.some(i => cuban.includes(i.ex.id))).toBe(false)
     })
   })
 

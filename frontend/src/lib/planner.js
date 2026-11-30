@@ -256,7 +256,7 @@ function libraryOf(pool) {
 // The groups whose accessories are lifts for that muscle alone: a curl, a pushdown, a raise. The
 // other groups' may be a compound too, the press or row the week has no slot for.
 const ISO_ONLY = ['biceps', 'triceps', 'shoulders']
-const accessoryFor = (e, g) => !e.leadOnly && (e.kind === 'iso' || !ISO_ONLY.includes(g)) && (g !== 'shoulders' || deltLift(e))
+const accessoryFor = (e, g, turns = false) => !e.leadOnly && (e.kind === 'iso' || !ISO_ONLY.includes(g)) && (g !== 'shoulders' || deltLift(e) || (turns && uprightRow(e)))
 // The shoulders' one lift a day is for one delt: the side, the rear or the front ones, the front
 // a tier-1 part like the others since a press only helps them (goals.js PARTS). Aimed at that
 // delt alone: an around-the-world or a Cuban press (front and side delts and the rotator cuff at
@@ -267,6 +267,13 @@ const DELTS = ['Side delts', 'Rear delts', 'Front delts']
 const deltLift = e => {
   const aims = Object.keys(partCreditOf(e)).filter(n => aimsAt(e, n))
   return !aims.length || (aims.length === 1 && DELTS.includes(aims[0]))
+}
+// With your history (`turns`) an upright row, aimed at the side delts and the upper traps and
+// nothing else, is one more lift for the side delts' turn: there the lifts take turns, so it
+// can't win every one over the raise. A Cuban press, the cuff's lift too, still is not.
+const uprightRow = e => {
+  const aims = Object.keys(partCreditOf(e)).filter(n => aimsAt(e, n))
+  return aims.length === 2 && aims.includes('Side delts') && aims.includes('Upper traps')
 }
 // A second lift aimed at the shoulders, a press or a raise, whichever delt: the presses and rows
 // already work them, and the published full-body programs give them one a session or none.
@@ -548,17 +555,23 @@ function dueFamily(cfg, g, present) {
   }
   return [...present].sort((a, b) => cmp(days[a] || '', days[b] || ''))[0]
 }
-// The small muscles take turns in pairs, one lower and one upper: the calves and the traps one
-// workout, the leg extension and the forearms the next. Each a group and the movements that
-// count for it (a shrug for the traps, a leg extension for the quads' rectus femoris).
-const SMALL_PAIRS = [
-  [['calves', ['calf', 'seatedcalf']], ['back', ['shrug']]],
-  [['quads', ['legext']], ['forearms', ['wrist', 'grip']]],
+// The small muscles take turns, the ones done longest ago first and in this order on a tie. Each
+// a group and the movements that count for it (a shrug for the traps, a leg extension for the
+// quads' rectus femoris).
+const SMALL_TURNS = [
+  ['calves', ['calf', 'seatedcalf']],
+  ['back', ['shrug']],
+  ['quads', ['legext']],
+  ['forearms', ['wrist', 'grip']],
 ]
-const pairDay = (turns, pair) => pair.flatMap(([, moves]) => moves).reduce((d, m) => (cmp(turns.moves[m] || '', d) > 0 ? turns.moves[m] : d), '')
-const smallTurn = cfg => {
-  const turns = turnsOf(cfg)
-  return cmp(pairDay(turns, SMALL_PAIRS[1]), pairDay(turns, SMALL_PAIRS[0])) < 0 ? 1 : 0
+const SMALL_A_DAY = 2
+const smallLift = (e, [g, moves]) => accessoryFor(e, g) && e.p.includes(g) && moves.includes(liftMove(e))
+// The small muscles in line for a day, of those it trains and `avail` has a lift for: one it
+// hasn't would never be done, and hold a place for good.
+const smallLine = (cfg, avail, on) => {
+  const { moves } = turnsOf(cfg)
+  const last = ([, ms]) => ms.reduce((d, m) => (cmp(moves[m] || '', d) > 0 ? moves[m] : d), '')
+  return SMALL_TURNS.filter(m => on(m[0]) && avail.some(e => smallLift(e, m))).sort((a, b) => cmp(last(a), last(b)))
 }
 
 /** The day types of the week, in order. */
@@ -707,10 +720,11 @@ function fill({ cfg, day, goals, parts, has, hasDirect, hasPart, daysLeftFor, da
   // A heavy hinge as an accessory only on a day with none, next to days with none.
   const backFree = () => !items.some(i => heavyHinge(i.ex)) && ![...nearby].some(id => heavyHinge(liftOf(id) || { id }))
   const today = () => { const c = {}; for (const i of items) add(cfg, c, i.ex, i.sets); return c }
-  // A full day with your history takes the small muscles of its pair (smallTurn) and not the other's.
-  const pair = cfg.last && day.type === 'full' ? smallTurn(cfg) : -1
-  const offPair = e => pair >= 0 && SMALL_PAIRS[1 - pair].some(([g, moves]) => moves.includes(liftMove(e)) || (g !== 'quads' && g !== 'back' && e.p.includes(g)))
-  const fresh = e => !items.some(i => i.ex.id === e.id) && !repeats(items, e) && (!heavyHinge(e) || backFree()) && !offPair(e)
+  // A full day with your history takes the small muscles first in line (smallLine) and not the others'.
+  const line = cfg.last && day.type === 'full' ? smallLine(cfg, avail, g => trains(day.type, g)) : []
+  const small = line.slice(0, SMALL_A_DAY)
+  const waits = e => line.slice(SMALL_A_DAY).some(([g, moves]) => moves.includes(liftMove(e)) || (g !== 'quads' && g !== 'back' && e.p.includes(g)))
+  const fresh = e => !items.some(i => i.ex.id === e.id) && !repeats(items, e) && (!heavyHinge(e) || backFree()) && !waits(e)
   // Among the lifts for group `g`, prefer one that also feeds another group still short (hammer
   // curls feed forearms) and not one already at its goal.
   const helps = e => Object.entries(creditOf(e)).filter(([o, c]) => !e.p.includes(o) && c >= 0.25)
@@ -756,9 +770,10 @@ function fill({ cfg, day, goals, parts, has, hasDirect, hasPart, daysLeftFor, da
     const mine = own.filter(e => familyOf(g, e) === due)
     return mine.length ? mine : own.length ? own : list
   }
+  const logged = Object.keys(cfg.last || {}).length > 0
   // The overhead press is a shoulder accessory when it is the press's turn.
   const pressTurn = () => cfg.last && dueFamily(cfg, 'shoulders', new Set()) === 'ohp'
-  const forG = (e, g) => accessoryFor(e, g) || (g === 'shoulders' && !e.leadOnly && liftMove(e) === 'ohp' && pressTurn())
+  const forG = (e, g) => accessoryFor(e, g, logged) || (g === 'shoulders' && !e.leadOnly && liftMove(e) === 'ohp' && pressTurn())
   // Not a lift a day next to this one has, before anything else: a pullover two days running
   // was the one that also helped the triceps both times.
   const choose = (g, list) => {
@@ -813,19 +828,27 @@ function fill({ cfg, day, goals, parts, has, hasDirect, hasPart, daysLeftFor, da
     }
     push(it)
   }
-  // Then the small muscles whose turn it is, each at its fewest sets, where the minutes and the
-  // level's accessories allow (`turn`: trim keeps it, though the squats gave the calves their count).
-  if (pair >= 0) {
-    for (const [g, moves] of SMALL_PAIRS[pair]) {
-      if (!trains(day.type, g) || items.filter(i => i.slot === 'accessory').length >= cfg.maxAcc) continue
-      if (items.some(i => moves.includes(liftMove(i.ex)))) continue
-      const cands = avail.filter(e => accessoryFor(e, g) && e.p.includes(g) && moves.includes(liftMove(e)) && fresh(e))
-      if (!cands.length) continue
-      const ex = variant(cfg, far(cands, nearby), week.used, rand, day.k, items)
-      const it = { ex, sets: cfg.accMin, slot: 'accessory', turn: true, rx: prescribe(cfg, ex, 'accessory', g) }
-      if (minutesOf(cfg, [...items, it]) > cfg.minutes) { day.limit = 'time'; continue }
-      push(it)
+  // Then the small muscles whose turn it is, each at its fewest sets, where the level's accessories
+  // allow (`turn`: trim keeps it, though the squats gave the calves their count). The first in line
+  // has room made for it, out of the sets the other lifts can spare; the second takes the minutes
+  // left. One that misses its turn is no less overdue, and ahead in line the next workout.
+  for (const m of small) {
+    if (items.filter(i => i.slot === 'accessory').length >= cfg.maxAcc) break
+    const [g, moves] = m
+    if (items.some(i => moves.includes(liftMove(i.ex)))) continue
+    // The traps have had theirs from an upright row.
+    if (moves.includes('shrug') && items.some(i => aimsAt(i.ex, 'Upper traps'))) continue
+    const cands = avail.filter(e => smallLift(e, m) && fresh(e))
+    if (!cands.length) continue
+    const ex = variant(cfg, far(cands, nearby), week.used, rand, day.k, items)
+    const it = { ex, sets: cfg.accMin, slot: 'accessory', turn: true, rx: prescribe(cfg, ex, 'accessory', g) }
+    const makeRoom = m === small[0] && minutesOf(cfg, [...items.map(i => ({ ...i, sets: fewest(i) })), it]) <= cfg.minutes
+    while (makeRoom && minutesOf(cfg, [...items, it]) > cfg.minutes) {
+      const cut = items.filter(i => i.sets > fewest(i)).sort((a, b) => (b.sets - fewest(b)) - (a.sets - fewest(a)) || b.rx.secs - a.rx.secs)[0]
+      cut.sets--
     }
+    if (minutesOf(cfg, [...items, it]) > cfg.minutes) { day.limit = 'time'; continue }
+    push(it)
   }
   for (;;) {
     if (items.filter(i => i.slot === 'accessory').length >= cfg.maxAcc) { day.limit = 'accessories'; break }
@@ -848,7 +871,7 @@ function fill({ cfg, day, goals, parts, has, hasDirect, hasPart, daysLeftFor, da
       const left = daysLeftForPart(p), gap = p.goal - hasPart(p.name)
       // Filed under a group the day trains: a dumbbell around-the-world reaches the upper chest but
       // is a shoulder lift, and a day without the shoulders takes none.
-      const cands = avail.filter(e => accessoryFor(e, p.g) && e.p.some(g => trains(day.type, g, p.name)) && aimsAt(e, p.name) && fresh(e))
+      const cands = avail.filter(e => accessoryFor(e, p.g, logged) && e.p.some(g => trains(day.type, g, p.name)) && aimsAt(e, p.name) && fresh(e))
       const blocked = noTime[p.name] ? 'time' : items.some(i => i.slot === 'accessory' && aimsAt(i.ex, p.name)) ? 'has'
         : (t[p.g] || 0) >= cfg.sessionCap || (ONE_A_DAY.includes(p.g) && items.some(i => i.ex.p.includes(p.g))) ? 'caps'
         : !cands.length ? 'equipment' : ''
