@@ -47,7 +47,7 @@ import { withMeaning, historyAs, dbLoadFor, ownedWeightsFor } from './dumbbells.
 import { isConditioning, strengthWorkouts } from './conditioning.js'
 import { withInferredWeight } from './infer-weight.js'
 import { evidenceOf, outgrown, outgrownIds } from './outgrown.js'
-import { absTurn, absDayCombo, weightedAbs, ABS_DAY_COMBO, ABS_DAY_ROUNDS, ABS_DAY_NAME, ABS_DAY_REST } from './abs-combo.js'
+import { absTurn, absDayCombo, weightedAbs, ABS_DAY_COMBO, ABS_DAY_SG, ABS_DAY_ROUNDS, ABS_DAY_NAME, ABS_DAY_REST } from './abs-combo.js'
 import { asComboMember } from './combo.js'
 
 export const GEN_TYPES = {
@@ -326,11 +326,12 @@ const PATS = { squat: 'squat', lunge: 'squat', hinge: 'hinge', 'push-horizontal'
 
 /**
  * The lifts a one-tap day is built from: your list (curate.js listOf), its strength lifts you
- * could be offered; an olympic lift or a skill only once you have starred it.
+ * could be offered; an olympic lift or a skill only once you have starred it. `groups`: only those
+ * muscle groups' (add-exercise.js ADD_GROUPS).
  */
-export function planPool(S) {
+export function planPool(S, groups) {
   const starred = new Set(favIds(S))
-  return listOf(S).flatMap(g => g.list).filter(ex => !isCardio(ex) && ex.cat !== 'stretching' && suggestable(S, ex)
+  return listOf(S, undefined, groups).flatMap(g => g.list).filter(ex => !isCardio(ex) && ex.cat !== 'stretching' && suggestable(S, ex)
     && (starred.has(ex.id) || !(isOlympic(ex) || isSkill(ex)))).map(ex => ex.id)
 }
 
@@ -556,10 +557,10 @@ export function leftOut(S, type, opts = {}, picks = generateWorkout(S, type, opt
 }
 
 /**
- * The day's abs work, by its turn (abs-combo.js absTurn): a combo of body-weight floor exercises
+ * The day's abs work, by its turn (abs-combo.js absTurn): a combo of body-weight exercises
  * in place of the abs lift the planner picked, ABS_DAY_COMBO of them for one set each, or a lift
  * with weight on it in place of a body-weight one. The same for the same day and `shift`, so the
- * calendar and the Start sheet agree. Gear for neither, or too few floor exercises, leaves the
+ * calendar and the Start sheet agree. Gear for neither, or too few exercises, leaves the
  * pick as it was. Mutates `picks` (generateWorkout's).
  */
 function turnAbs(S, picks, { now, shift, pool, avoid, has, index }) {
@@ -567,9 +568,9 @@ function turnAbs(S, picks, { now, shift, pool, avoid, has, index }) {
   if (at < 0) return
   const p = picks[at]
   if (absTurn(S, now) === 'combo') {
-    const ids = absDayCombo(S, dayNo(isoOf(new Date(now))) * 7 + shift, avoid)
+    const ids = absDayCombo(S, { pool, has, avoid, seed: dayNo(isoOf(new Date(now))), shift, now, index })
     if (ids.length < ABS_DAY_COMBO) return
-    const combo = { sg: 'sgabs' + shift, rounds: ABS_DAY_ROUNDS, name: ABS_DAY_NAME, rest: ABS_DAY_REST, kind: 'strength' }
+    const combo = { sg: ABS_DAY_SG + shift, rounds: ABS_DAY_ROUNDS, name: ABS_DAY_NAME, rest: ABS_DAY_REST, kind: 'strength' }
     picks.splice(at, 1, ...ids.map(id => ({ id, muscle: 'abs', last: p.last, slot: p.slot, combo })))
     picks.forEach((q, i) => { q.at = i })
     return

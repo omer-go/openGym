@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   ABS_STYLES, ABS_STAPLES, ABS_SPOTS, ABS_ITEMS, ABS_COMBO_MAX, absStyleOf, absGearOf, absPositionOf,
   absCandidates, absSpotsOpen, absStylesFor, absOrder, randomAbsCombo, swapAbsExercise, resizeAbsCombo,
-  ABS_DAY_COMBO, absTurn, seededRandom, absDayCombo, weightedAbs,
+  ABS_DAY_COMBO, absTurn, absStationTurn, seededRandom, absDayCandidates, absDayCombo, weightedAbs,
 } from './abs-combo.js'
 import { EXIDX } from './exercises.js'
 import { primaryMuscleOf } from './strength-exercises.js'
@@ -40,6 +40,9 @@ describe('absStyleOf', () => {
     expect(absStyleOf({ n: 'side plank' })).toBe('twist')
     expect(absStyleOf({ n: 'front plank' })).toBe('brace')
     expect(absStyleOf({ n: 'my core thing', cat: 'isometric' })).toBe('brace')
+    expect(absStyleOf({ n: 'air bike' })).toBe('twist')
+    expect(absStyleOf({ n: 'bottoms-up' })).toBe('lower')
+    expect(absStyleOf({ n: 'lying toe tap' })).toBe('lower')
     expect(absStyleOf({ n: 'inchworm' })).toBe(null)
   })
 })
@@ -47,6 +50,7 @@ describe('absStyleOf', () => {
 describe('absGearOf', () => {
   it('tells the floor, what you carry and where you stay apart', () => {
     expect(absGearOf({ n: 'crunch floor', eq: 'body weight' })).toBe('floor')
+    expect(absGearOf({ n: 'leg raise dragon flag', eq: 'body weight' })).toBe('bench')
     expect(absGearOf({ n: 'hanging leg raise', eq: 'body weight' })).toBe('bar')
     expect(absGearOf({ n: 'weighted hanging leg-hip raise', eq: 'weighted' })).toBe('bar')
     expect(absGearOf({ n: 'captains chair leg raise', eq: 'body weight' })).toBe('chair')
@@ -254,18 +258,67 @@ describe('the abs turns of one-tap days', () => {
     expect(absTurn(state({ workouts: [done('2026-09-12', [combo('0274')]), done('2026-09-16', [lift('0175')])] }), NOW)).toBe('weighted')
   })
 
+  const styleOf = id => absStyleOf(EXIDX[id])
   it('build the combo from body-weight floor exercises of different styles, the same for the same seed', () => {
     for (let seed = 0; seed < 40; seed++) {
-      const ids = absDayCombo(state(), seed)
+      const ids = absDayCombo(state(), { seed, now: NOW })
       expect(ids).toHaveLength(ABS_DAY_COMBO)
       for (const id of ids) {
         expect(EXIDX[id].eq, EXIDX[id].n).toBe('body weight')
         expect(gear(id)).toBe('floor')
       }
-      expect(new Set(ids.map(id => absStyleOf(EXIDX[id]))).size).toBe(ABS_DAY_COMBO)
-      expect(absDayCombo(state(), seed)).toEqual(ids)
+      expect(new Set(ids.map(styleOf)).size).toBe(ABS_DAY_COMBO)
+      expect(absDayCombo(state(), { seed, now: NOW })).toEqual(ids)
     }
-    expect(new Set(Array.from({ length: 10 }, (_, s) => absDayCombo(state(), s).join())).size).toBeGreaterThan(1)
+    expect(new Set(Array.from({ length: 10 }, (_, seed) => absDayCombo(state(), { seed }).join())).size).toBeGreaterThan(1)
+  })
+  // Two of each style on the floor, none of them a staple but the planks, and five at a station.
+  const LIST = ['8194', '6002', '0001', '4009', '0443', '0003', '0463', '0276']
+  const KIT = ['0472', '9819', '5107', '0277', '0282']
+  it('takes only your list, logged or not, and the staples for a style it has none of', () => {
+    const st = state({ workouts: [done('2026-09-01', [lift('0872'), lift('0274')])] })
+    expect(absDayCandidates(st, [...LIST, ...KIT, '0175', '0025']).map(c => c.id)).toEqual([...LIST, ...KIT])
+    const noBrace = absDayCandidates(st, LIST.filter(id => styleOf(id) !== 'brace'))
+    expect(noBrace.filter(c => c.style === 'brace').length).toBeGreaterThan(0)
+    expect(noBrace.filter(c => c.style !== 'brace').every(c => LIST.includes(c.id))).toBe(true)
+    expect(absDayCandidates({ ...st, skipEx: ['8194'] }, LIST).map(c => c.id)).not.toContain('8194')
+  })
+  it('comes to what you never did first, then to what you did longest ago, and steps along with shift', () => {
+    const only = style => LIST.filter(id => styleOf(id) === style)
+    const firsts = ABS_STYLES.map(s => only(s)[0]), seconds = ABS_STYLES.map(s => only(s)[1])
+    const opts = { pool: LIST, now: NOW }
+    const one = state({ workouts: [done('2026-09-01', firsts.map(combo))] })
+    expect(absDayCombo(one, opts).sort()).toEqual([...seconds].sort())
+    const two = state({ workouts: [...one.workouts, done('2026-09-08', seconds.map(combo))] })
+    expect(absDayCombo(two, opts).sort()).toEqual([...firsts].sort())
+    expect(absDayCombo(two, { ...opts, avoid: firsts }).sort()).toEqual([...seconds].sort())
+    expect(absDayCombo(two, { ...opts, shift: 1 }).sort()).toEqual([...seconds].sort())
+  })
+  it('has one station exercise every other combo, first, in a gym only', () => {
+    const opts = { pool: [...LIST, ...KIT], now: NOW }
+    const floorDone = state({ workouts: [done('2026-09-08', [combo('0463'), combo('0001')])] })
+    expect(absStationTurn(state(), NOW)).toBe(false)
+    expect(absStationTurn(floorDone, NOW)).toBe(true)
+    const ids = absDayCombo(floorDone, opts)
+    expect(KIT).toContain(ids[0])
+    expect(ids.slice(1).map(gear)).toEqual(['floor', 'floor', 'floor'])
+    expect(new Set(ids.map(styleOf)).size).toBe(ABS_DAY_COMBO)
+    for (const has of [['db', 'bw'], ['bw']]) expect(absDayCombo(floorDone, { ...opts, has }).every(id => gear(id) === 'floor')).toBe(true)
+    // A weighted lift between them leaves the turn where it was; a station combo passes it on.
+    const then = w => state({ workouts: [...floorDone.workouts, w] })
+    expect(absStationTurn(then(done('2026-09-10', [lift('0175')])), NOW)).toBe(true)
+    expect(absStationTurn(then(done('2026-09-10', ids.map(combo))), NOW)).toBe(false)
+  })
+  it('brings up every exercise of the list in time', () => {
+    let st = state()
+    const seen = new Set()
+    for (let d = 1; d <= 12; d++) {
+      const now = new Date(2026, 7, d, 12).getTime(), iso = `2026-08-${String(d).padStart(2, '0')}`
+      const ids = absDayCombo(st, { pool: [...LIST, ...KIT], seed: d, now })
+      ids.forEach(id => seen.add(id))
+      st = state({ workouts: [...st.workouts, done(iso, ids.map(combo))] })
+    }
+    expect([...seen].sort()).toEqual([...LIST, ...KIT].sort())
   })
   it('seededRandom repeats itself for a seed and stays in [0, 1)', () => {
     const a = seededRandom(7), b = seededRandom(7)

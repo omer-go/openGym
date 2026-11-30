@@ -3,6 +3,7 @@ import { GEN_TYPES, STAPLES, trainingIndex, candidatesFor, isSkill, isOlympic, l
 import { goalTypeOf } from './goals.js'
 import { liftKind } from './coverage.js'
 import { EXIDX, patternOf } from './exercises.js'
+import { comboSpans } from './combo.js'
 import { isWarmupRow } from './workout-model.js'
 import { groupOfExercise } from './muscle-colors.js'
 import { loadMuscleRoles, muscleRolesOf } from './muscle-roles.js'
@@ -720,7 +721,8 @@ describe('the abs of a one-tap day take turns', () => {
     expect(new Set(entries.map(e => e.sg)).size).toBe(1)
     for (const e of entries) {
       expect(e.target).toMatchObject({ sgKind: 'strength', sgName: 'Abs combo', sgRest: 60, sets: abs[0].combo.rounds })
-      expect(e.sets.filter(s => !isWarmupRow(s))).toHaveLength(abs[0].combo.rounds)
+      // A side plank's round is a row for each side.
+      expect(comboSpans({ ...e, sets: e.sets.filter(s => !isWarmupRow(s)) })).toHaveLength(abs[0].combo.rounds)
     }
   })
   it('on a timed day too, four exercises for one set each', () => {

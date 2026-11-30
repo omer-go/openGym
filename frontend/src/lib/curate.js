@@ -134,9 +134,9 @@ export const inList = (S, ex) => favIds(S).includes(ex.id) || (onList(ex) && !sk
  * first, then the ones you added), and `dropped`, those you have taken off it. Only what `have`
  * fits, as the piles.
  */
-export function listOf(S, have = gymOf(S)) {
+export function listOf(S, have = gymOf(S), groups = ADD_GROUPS) {
   const skip = new Set(skipIds(S))
-  return ADD_GROUPS.map(g => {
+  return groups.map(g => {
     const pool = groupPool(S, g.id, have)
     return { id: g.id, n: g.n, list: pool.filter(ex => inList(S, ex)), dropped: pool.filter(ex => skip.has(ex.id)) }
   })

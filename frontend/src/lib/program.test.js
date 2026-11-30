@@ -233,7 +233,8 @@ describe('planning the days ahead', () => {
     const setup = genDefaults('full'), on = new Date(plan[0].iso + 'T12:00:00').getTime()
     const count = sizeDay(st, 'full', { now: on, groups: setup.groups, setup })
     expect(ids(plan[0])).toEqual(generateWorkout(st, 'full', { ...setup, count, now: on, share: programShare(st, 'full', on) }).map(p => p.id))
-    expect(plan[0].sets).toBe(plan[0].entries.reduce((n, e) => n + e.target.sets, 0))
+    // A hold timed per side (a side plank) counts a row for each side.
+    expect(plan[0].sets).toBe(plan[0].entries.reduce((n, e) => n + e.target.sets + e.sets.filter(x => x.side === 'R').length, 0))
     expect(plan[0].entries[0].target).toMatchObject({ sets: 4, repsMin: 6, prog: 'double' })
     expect(plan[0].groups.chest).toBeGreaterThan(0)
   })

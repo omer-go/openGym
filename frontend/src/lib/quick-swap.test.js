@@ -90,6 +90,14 @@ describe('nextSwap', () => {
       }
     }
   })
+  it('keeps a one-tap day\'s combo to your list, where a combo you built takes from everything', () => {
+    const swapsOf = (sg, S) => new Set(Array.from({ length: 20 }, (_, k) => nextSwap(S(sg), 0, { random: () => k / 20 }).id))
+    const ids = ['0872', '0736', '0687', '0463']
+    const S = sg => state({ favEx: ['0138'], active: active(...ids.map(id => ({ id, sg, target: { sets: 1, sgCombo: true } }))) })
+    // Bottoms-up is on the list and was never logged.
+    expect(swapsOf('sgabs0', S)).toContain('0138')
+    expect(swapsOf('g1', S)).not.toContain('0138')
+  })
   it('an abs exercise outside a combo still steps down its cycle', () => {
     const S = state({ active: active('0622') })
     expect(nextSwap(S, 0)).toEqual({ id: swapCycle(S, '0622')[1], swapOf: '0622' })

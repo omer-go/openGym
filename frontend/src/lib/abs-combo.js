@@ -37,9 +37,9 @@ const STATIONS = { bar: ['bar', 'chair'], bench: ['bench', 'ghd'], cable: ['cabl
 export const ABS_COMBO_COUNT = 4
 export const ABS_COMBO_MAX = 8
 
-const TWIST = /twist|oblique|side|chop|windmill|bicycle|pallof|wiper|rotation|cross body|elbow.to.knee|heel touch/
+const TWIST = /twist|oblique|side|chop|windmill|bicycle|pallof|wiper|rotation|cross body|elbow.to.knee|heel touch|air bike/
 const BRACE = /plank|hold|hollow|dead ?bug|bird dog|roll ?out|rollerout|body saw|l.sit|shoulder tap|carry|fallout/
-const LOWER = /leg raise|knee raise|reverse crunch|toes to bar|knees to elbow|scissor|flutter|v.?up|jack ?knife|tuck up|leg lift|hip raise|pike|dragon flag/
+const LOWER = /leg raise|knee raise|reverse crunch|toes to bar|knees to elbow|scissor|flutter|v.?up|jack ?knife|tuck up|leg lift|hip raise|pike|dragon flag|bottoms.up|lying toe tap/
 const CRUNCH = /crunch|sit.?up|curl.?up/
 
 /** Which of ABS_STYLES abs exercise `ex` is, by its name; null when it is none of them. */
@@ -59,7 +59,7 @@ const STATION_NAME = [
   ['bar', /hanging|toes to bar|knees to elbow|stall bar|front lever/],
   ['chair', /captain|parallel bars|vertical leg raise/],
   ['ghd', /glute ham|ghd/],
-  ['bench', /decline|incline|roman|bench|on a chair|chair assisted/],
+  ['bench', /decline|incline|roman|bench|on a chair|chair assisted|dragon flag/],
 ]
 // Equipment you carry to your spot. "Weighted" is the catalogue's word for holding a plate.
 const ITEM_EQ = {
@@ -231,15 +231,16 @@ export function randomAbsCombo(S, { count = ABS_COMBO_COUNT, spot = 'any', avoid
 /**
  * `ids` with the exercise at `at` swapped for another the combo can take: the same style with the
  * same gear if any is left, then the same style with any gear the combo already uses (the floor
- * always), then anything it uses. `ids` unchanged when there is nothing else.
+ * always), then anything it uses. `ids` unchanged when there is nothing else. `cands` is what it
+ * may choose from: a one-tap day's combo passes its own (absDayCandidates).
  */
-export function swapAbsExercise(S, ids, at, { random = Math.random } = {}) {
+export function swapAbsExercise(S, ids, at, { random = Math.random, cands = absCandidates(S) } = {}) {
   const ex = EXIDX[ids[at]]
   if (!ex) return ids
   const style = absStyleOf(ex), gear = absGearOf(ex)
   const using = new Set(['floor', ...ids.map(id => absGearOf(EXIDX[id]))])
   // A machine gives a combo one exercise; another would be a second machine.
-  const fits = absCandidates(S).filter(c => !ids.includes(c.id) && using.has(c.gear) && c.gear !== 'machine')
+  const fits = cands.filter(c => !ids.includes(c.id) && using.has(c.gear) && c.gear !== 'machine')
   const list = [
     fits.filter(c => c.style === style && c.gear === gear),
     fits.filter(c => c.style === style),
@@ -287,30 +288,47 @@ export function resizeAbsCombo(S, ids, gear, count, { random = Math.random } = {
   return out
 }
 
-// One-tap days take their abs work in turns: a combo of body-weight floor exercises one time, a
+// One-tap days take their abs work in turns: a combo of body-weight exercises one time, a
 // single abs lift with weight on it the next (generate.js generateWorkout). The combo is a
 // strength one, so its sets count toward the abs' weekly goal the way a superset's do.
 export const ABS_DAY_COMBO = 4       // exercises in a one-tap day's abs combo, each a different style
 export const ABS_DAY_ROUNDS = 1      // one set of each, back to back
 export const ABS_DAY_REST = 60       // seconds between its rounds
 export const ABS_DAY_NAME = 'Abs combo'
+export const ABS_DAY_SG = 'sgabs'    // its group id, followed by the day's shift
 
 const isBodyWeight = ex => ex?.eq === 'body weight'
 const dateAt = w => w.start || 0
+
+// The abs entries with a set ticked of the last workout before `now` that has any which `want` takes.
+function lastAbs(S, now, want = () => true) {
+  const iso = isoOf(new Date(now))
+  const done = (S?.workouts || []).filter(w => typeof w?.d === 'string' && w.d <= iso && dateAt(w) < now && Array.isArray(w.entries))
+    .sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : dateAt(b) - dateAt(a)))
+  for (const w of done) {
+    const abs = w.entries.filter(e => e && isAbs(EXIDX[e.id]) && (e.sets || []).some(s => s?.done) && want(e))
+    if (abs.length) return abs
+  }
+  return []
+}
+const inCombo = e => e.target?.sgCombo === true
 
 /**
  * What the abs work of a day built at `now` takes its turn as: 'weighted' when the last workout
  * before it with abs work in it had them as a combo, 'combo' otherwise (none yet included).
  */
-export function absTurn(S, now = Date.now()) {
-  const iso = isoOf(new Date(now))
-  const done = (S?.workouts || []).filter(w => typeof w?.d === 'string' && w.d <= iso && dateAt(w) < now && Array.isArray(w.entries))
-    .sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : dateAt(b) - dateAt(a)))
-  for (const w of done) {
-    const abs = w.entries.filter(e => e && isAbs(EXIDX[e.id]) && (e.sets || []).some(s => s?.done))
-    if (abs.length) return abs.some(e => e.target?.sgCombo === true) ? 'weighted' : 'combo'
-  }
-  return 'combo'
+export const absTurn = (S, now = Date.now()) => (lastAbs(S, now).some(inCombo) ? 'weighted' : 'combo')
+
+const DAY_STATIONS = [...STATIONS.bar, ...STATIONS.bench]
+const atDayStation = id => isBodyWeight(EXIDX[id]) && DAY_STATIONS.includes(absGearOf(EXIDX[id]))
+
+/**
+ * Whether the combo of a day built at `now` has an exercise at a station (a bar, a captain's
+ * chair, a decline bench) in it: when the last one was all floor. The first is all floor.
+ */
+export function absStationTurn(S, now = Date.now()) {
+  const last = lastAbs(S, now, inCombo)
+  return last.length > 0 && !last.some(e => atDayStation(e.id))
 }
 
 /** A random() that gives the same numbers for the same `seed`: a planned day's combo stays put. */
@@ -326,13 +344,43 @@ export function seededRandom(seed) {
 }
 
 /**
- * The body-weight abs combo of a one-tap day: ABS_DAY_COMBO floor exercises (randomAbsCombo),
- * each a different way the core works, the same for the same `seed`. `avoid`: the ids of the
- * last sessions, passed over while anything else is left.
+ * Every abs exercise a one-tap day's combo may use, as absCandidates gives them: the body-weight
+ * ones of `pool` (your list's ids, generate.js planPool), logged or not, on the floor or at a
+ * station. A style with no floor exercise there has the floor staples.
  */
-export function absDayCombo(S, seed, avoid = []) {
-  const { ids } = randomAbsCombo(S, { count: ABS_DAY_COMBO, spot: 'floor', avoid, random: seededRandom(seed) })
-  return ids.filter(id => isBodyWeight(EXIDX[id]))
+export function absDayCandidates(S, pool, index = trainingIndex(S)) {
+  const of = ids => [...new Set(ids)].map(id => EXIDX[id]).filter(ex => isAbs(ex) && isBodyWeight(ex) && suggestable(S, ex) && absStyleOf(ex))
+    .map(ex => ({ id: ex.id, style: absStyleOf(ex), gear: absGearOf(ex), known: !!index.exercises[ex.id] }))
+  const own = of(pool).filter(c => c.gear === 'floor' || DAY_STATIONS.includes(c.gear))
+  const bare = style => !own.some(c => c.style === style && c.gear === 'floor')
+  return [...own, ...of(ABS_STAPLES.floor).filter(c => bare(c.style))]
+}
+
+/**
+ * The body-weight abs combo of a one-tap day: ABS_DAY_COMBO exercises (absDayCandidates), each a
+ * different way the core works, in the order it runs. They are floor exercises, but on its turn
+ * (absStationTurn), where gear `has` allows (planner.js EQUIPMENT), one is at a station and goes
+ * first. Each is the one of its style you did longest ago, those you never did before them, so all
+ * of your list comes up; `avoid`'s (the last sessions') come last and `shift` steps along. `seed`
+ * settles the order of those done on the same day, the same each time.
+ */
+export function absDayCombo(S, { pool = [], has = ['gym', 'db', 'bw'], avoid = [], seed = 0, shift = 0, now = Date.now(), index = trainingIndex(S) } = {}) {
+  const when = c => index.exercises[c.id]?.d || ''
+  const late = c => (avoid.includes(c.id) ? 1 : 0)
+  const order = shuffled(absDayCandidates(S, pool, index), seededRandom(seed))
+    .sort((a, b) => late(a) - late(b) || (when(a) < when(b) ? -1 : when(a) > when(b) ? 1 : 0))
+  const step = Math.max(0, Math.round(shift) || 0)
+  const nth = list => list[step % list.length]
+  const floor = order.filter(c => c.gear === 'floor'), kit = order.filter(c => c.gear !== 'floor')
+  const picked = []
+  if (has.includes('gym') && kit.length && absStationTurn(S, now)) picked.push(nth(kit))
+  for (const style of ABS_STYLES) {
+    const list = floor.filter(c => c.style === style)
+    if (list.length && !picked.some(c => c.style === style)) picked.push(nth(list))
+  }
+  // A style with nothing to offer: another of the others' takes its place.
+  picked.push(...floor.filter(c => !picked.includes(c)).slice(0, ABS_DAY_COMBO - picked.length))
+  return absOrder(picked.map(c => c.id))
 }
 
 /**

@@ -13,11 +13,14 @@
 import { EXIDX, allExercises, isCardio } from './exercises.js'
 import { suggestable } from './skipped.js'
 import { primaryMuscleOf } from './strength-exercises.js'
-import { candidatesFor } from './generate.js'
+import { candidatesFor, planPool } from './generate.js'
 import { sameMuscleFirst, roleLikeness } from './similar-exercises.js'
 import { muscleRolesOf } from './muscle-roles.js'
 import { activityOf, activityGroup, isStretch } from './activities.js'
-import { swapAbsExercise } from './abs-combo.js'
+import { ADD_GROUPS } from './add-exercise.js'
+import { swapAbsExercise, absDayCandidates, ABS_DAY_SG } from './abs-combo.js'
+
+const ABS_GROUP = ADD_GROUPS.filter(g => g.id === 'abs')
 
 // The slot's own exercise and the alternatives it rotates through.
 export const SWAP_CYCLE = 8
@@ -61,12 +64,12 @@ export function nextSwap(S, index, { random = Math.random } = {}) {
   if (!entry) return null
   // A member of an abs combo swaps the way the combo builder's ⇄ does (lib/abs-combo.js): another
   // exercise of the same style on the gear the combo already uses, so a floor combo stays on the
-  // floor rather than turning to the next dumbbell twist.
+  // floor rather than turning to the next dumbbell twist. A one-tap day's combo keeps to your list.
   const combo = entry.sg && entry.target?.sgCombo === true ? entries.filter(e => e.sg === entry.sg) : null
   if (combo && combo.every(e => primaryMuscleOf(EXIDX[e.id])?.slug === 'abs')) {
     const ids = combo.map(e => e.id)
     const at = ids.indexOf(entry.id)
-    const id = swapAbsExercise(S, ids, at, { random })[at]
+    const id = swapAbsExercise(S, ids, at, { random, ...(entry.sg.startsWith(ABS_DAY_SG) ? { cands: absDayCandidates(S, planPool(S, ABS_GROUP)) } : {}) })[at]
     if (id !== entry.id && !entries.some(e => e.id === id)) return { id, swapOf: null }
   }
   const origin = entry.swapOf || entry.id
