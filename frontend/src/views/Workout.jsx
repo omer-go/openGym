@@ -58,6 +58,7 @@ import { exerciseColor, muscleTagsOf, mcStyle } from '../lib/muscle-colors.js'
 import { roleChips } from '../lib/muscle-roles.js'
 import { useMuscleRoles } from '../components/MuscleRoles.jsx'
 import { KIND_STRENGTH, kindOfEntry } from '../lib/conditioning.js'
+import { setWatchLogger } from '../lib/watch-bridge.js'
 
 // How long after a key starts a hold the same key is not yet its "Done" (#133). A USB button
 // that bounces, or a double press, sends two presses a moment apart: the first starts the hold,
@@ -1918,6 +1919,11 @@ function ActiveWorkout() {
       onFocusProgress?.({ unitDone: freshUnitDone })
     }
   }
+
+  // A set logged on the watch is ticked here, like a tap on its check, while this screen is up.
+  const toggleRef = useRef(toggle)
+  toggleRef.current = toggle
+  useEffect(() => (editing ? undefined : setWatchLogger((idx, i) => toggleRef.current(idx, i, undefined, { quiet: true }))), [editing])
 
   // After the finished exercise folded away (toggle, above), or an exercise was added (addExercise):
   // the new current one is the next thing

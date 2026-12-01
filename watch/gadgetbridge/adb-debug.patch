@@ -1,0 +1,88 @@
+diff --git a/app/src/debug/AndroidManifest.xml b/app/src/debug/AndroidManifest.xml
+new file mode 100644
+index 000000000..37c296a3a
+--- /dev/null
++++ b/app/src/debug/AndroidManifest.xml
+@@ -0,0 +1,15 @@
++<?xml version="1.0" encoding="utf-8"?>
++<manifest xmlns:android="http://schemas.android.com/apk/res/android">
++    <application>
++        <!-- Debug builds only. DUMP is held by adb's shell and the system, not by normal apps. -->
++        <receiver
++            android:name=".debugbridge.AdbReceiver"
++            android:exported="true"
++            android:permission="android.permission.DUMP">
++            <intent-filter>
++                <action android:name="nodomain.freeyourgadget.gadgetbridge.adb.SCREENSHOT" />
++                <action android:name="nodomain.freeyourgadget.gadgetbridge.adb.INSTALL" />
++            </intent-filter>
++        </receiver>
++    </application>
++</manifest>
+diff --git a/app/src/debug/java/nodomain/freeyourgadget/gadgetbridge/debugbridge/AdbReceiver.java b/app/src/debug/java/nodomain/freeyourgadget/gadgetbridge/debugbridge/AdbReceiver.java
+new file mode 100644
+index 000000000..c93f4374b
+--- /dev/null
++++ b/app/src/debug/java/nodomain/freeyourgadget/gadgetbridge/debugbridge/AdbReceiver.java
+@@ -0,0 +1,61 @@
++package nodomain.freeyourgadget.gadgetbridge.debugbridge;
++
++import android.content.BroadcastReceiver;
++import android.content.Context;
++import android.content.Intent;
++import android.net.Uri;
++import android.os.Bundle;
++
++import java.io.File;
++import java.nio.file.Files;
++import java.nio.file.StandardCopyOption;
++
++import nodomain.freeyourgadget.gadgetbridge.GBApplication;
++import nodomain.freeyourgadget.gadgetbridge.devices.huami.zeppos.ZeppOsCoordinator;
++import nodomain.freeyourgadget.gadgetbridge.devices.huami.zeppos.ZeppOsFwHelper;
++import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
++import nodomain.freeyourgadget.gadgetbridge.impl.GBDeviceApp;
++import nodomain.freeyourgadget.gadgetbridge.util.FileUtils;
++
++/** Lets adb take watch screenshots and install the openGym watch app. Never installs firmware or other apps. */
++public class AdbReceiver extends BroadcastReceiver {
++    private static final String ALLOWED_APP = "0031d5d2-0000-0000-0000-000000000000";
++
++    @Override
++    public void onReceive(final Context context, final Intent intent) {
++        setResult(0, run(context, intent), null);
++    }
++
++    private String run(final Context context, final Intent intent) {
++        final GBDevice device = GBApplication.app().getDeviceManager()
++                .getDeviceByAddress(String.valueOf(intent.getStringExtra("device")));
++        if (device == null || !device.isInitialized()) return "error: watch not connected";
++        if (!(device.getDeviceCoordinator() instanceof ZeppOsCoordinator)) return "error: not a Zepp OS watch";
++        try {
++            if (intent.getAction().endsWith(".SCREENSHOT")) {
++                GBApplication.deviceService(device).onScreenshotReq();
++                return "ok";
++            }
++            if (!intent.getAction().endsWith(".INSTALL")) return "error: unknown action";
++            final File dir = FileUtils.getExternalFilesDir().getCanonicalFile();
++            final File file = new File(dir, String.valueOf(intent.getStringExtra("file"))).getCanonicalFile();
++            if (!dir.equals(file.getParentFile()) || !file.isFile()) return "error: no such file";
++            if (file.length() > 2 * 1024 * 1024) return "error: file too large";
++            if (device.isBusy()) return "error: watch busy";
++            // Private copy, so what gets installed is exactly what gets checked
++            final File copy = new File(context.getCacheDir(), "adb-install.zab");
++            Files.copy(file.toPath(), copy.toPath(), StandardCopyOption.REPLACE_EXISTING);
++            final Uri uri = Uri.fromFile(copy);
++            final ZeppOsCoordinator coordinator = (ZeppOsCoordinator) device.getDeviceCoordinator();
++            final ZeppOsFwHelper helper = new ZeppOsFwHelper(uri, context,
++                    coordinator.getDeviceBluetoothNames(), coordinator.getDeviceSources());
++            if (!helper.isValid()) return "error: not valid for this watch";
++            final GBDeviceApp app = helper.getFirmwareType().isApp() ? helper.getAppInfo() : null;
++            if (app == null || !ALLOWED_APP.equals(app.getUUID().toString())) return "error: not the openGym watch app";
++            GBApplication.deviceService(device).onInstallApp(uri, Bundle.EMPTY);
++            return "ok " + app.getVersion();
++        } catch (final Exception e) {
++            return "error: " + e;
++        }
++    }
++}

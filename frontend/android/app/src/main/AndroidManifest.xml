@@ -65,6 +65,16 @@
             android:name=".RestAlertReceiver"
             android:exported="false" />
 
+        <!-- Messages from the openGym watch app, handed over by Gadgetbridge. Off until the watch
+             is turned on in Settings; see WatchLinkReceiver for what it takes after that. -->
+        <receiver
+            android:name=".WatchLinkReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="nodomain.freeyourgadget.gadgetbridge.action.WATCH_APP_MESSAGE" />
+            </intent-filter>
+        </receiver>
+
         <!-- Reposts the rest countdown every second so the notification shade keeps the
              clock and a shrinking bar after the WebView is frozen. The lock screen shows
              it only when the user allows notifications there. specialUse: this is a timer,
@@ -108,8 +118,10 @@
     <uses-permission android:name="android.permission.health.WRITE_EXERCISE" />
     <uses-permission android:name="android.permission.health.WRITE_WEIGHT" />
 
-    <!-- Whether the Health Connect app is there, on Android 13 and lower. -->
+    <!-- Whether the Health Connect app is there, on Android 13 and lower, and Gadgetbridge, which
+         the watch is reached through. -->
     <queries>
+        <package android:name="nodomain.freeyourgadget.gadgetbridge" />
         <package android:name="com.google.android.apps.healthdata" />
     </queries>
 </manifest>

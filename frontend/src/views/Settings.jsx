@@ -49,6 +49,7 @@ import { ADD_GROUPS } from '../lib/add-exercise.js'
 import { REST_DEFAULT, REST_RANGE, restRangeOf } from '../lib/engine.js'
 import { FOCUS_DEFAULT, focusOf } from '../lib/goals.js'
 import { rotationOf } from '../lib/profile.js'
+import { setWatchConfig, watchConfig } from '../lib/watch-bridge.js'
 
 /* Settings (v1.3.11). The root is one screen: an account card, eleven rows that each open a page
    (/settings/<page>), and a search over every row. Rare things live one level further down
@@ -792,6 +793,7 @@ export default function Settings({ page = null, find = null, via = null }) {
         {MOBILE && android && S.autoBackup && <BackupFolderRow />}
       </Section>
       {MOBILE && android && <HealthConnectCard S={S} toast={toast} />}
+      {MOBILE && android && <WatchCard toast={toast} />}
       <Section title={t('Bring data in')}>
         <Row icon="download" iconTint="var(--teal)" title={t('Import backup')} accessory="chevron" onClick={() => fileRef.current.click()} />
         <Row icon="download" iconTint="var(--teal)" title={t('Import from another app')}
@@ -1437,6 +1439,35 @@ function RegisterInline({ close, setUser, pushState, pullState, toast }) {
     </>}
     <div style={{ height: 12 }} /><Button variant="primary" onClick={go}>{t('Create passkey')}</Button>
   </>
+}
+
+// Android app: the openGym watch app, reached through Gadgetbridge (lib/watch-bridge.js). Only
+// where Gadgetbridge is installed. The address is this phone's, kept natively and never in S.
+function WatchCard({ toast }) {
+  const [c, setC] = useState(null)
+  const [device, setDevice] = useState('')
+  useEffect(() => {
+    let gone = false
+    watchConfig().then(v => { if (v && !gone) { setC(v); setDevice(v.device || '') } }).catch(() => {})
+    return () => { gone = true }
+  }, [])
+  if (!c || (!c.installed && !c.enabled)) return null
+  const save = async patch => {
+    try { const v = await setWatchConfig(patch); setC(v); setDevice(v.device || '') }
+    catch { toast(t('Enter the watch address as Gadgetbridge shows it, like AA:BB:CC:DD:EE:FF')) }
+  }
+  return (
+    <Section title={t('Watch')} footer={t('Shows the current set on your watch and logs it from there. Needs Gadgetbridge and the openGym watch app.')}>
+      <Row icon="timer" iconTint="var(--blue)" title={t('Watch app')}>
+        <Switch checked={c.enabled} onChange={() => save({ enabled: !c.enabled, device: device.trim() })} />
+      </Row>
+      <div style={{ padding: '4px 16px 12px' }}>
+        <TextField placeholder={t('Watch address')} aria-label={t('Watch address')} maxLength={17} autoCapitalize="characters" autoCorrect="off" spellCheck={false}
+          value={device} onChange={e => setDevice(e.target.value)}
+          onBlur={() => { if (device.trim().toUpperCase() !== (c.device || '') && (device.trim() || !c.enabled)) save({ enabled: c.enabled, device: device.trim() }) }} />
+      </div>
+    </Section>
+  )
 }
 
 // Android app: writing finished workouts and weigh-ins to Health Connect (#200), the phone's

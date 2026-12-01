@@ -110,6 +110,11 @@ public class RestAlertPlugin extends Plugin {
             call.reject("no context");
             return;
         }
+        // The watch link wakes a hidden page for a moment (WatchLinkPlugin): the alarm is the alert then.
+        if (!inFront) {
+            call.resolve();
+            return;
+        }
         long[] pattern = new long[] {0, 200, 100, 200};
         JSArray given = call.getArray("pattern");
         if (given != null && given.length() > 0 && given.length() <= 20) {
@@ -132,6 +137,11 @@ public class RestAlertPlugin extends Plugin {
         Context ctx = getContext();
         if (ctx == null) {
             call.reject("no context");
+            return;
+        }
+        // The watch link wakes a hidden page for a moment (WatchLinkPlugin): the alarm is the alert then.
+        if (!inFront) {
+            call.resolve();
             return;
         }
         RestAlert.playNow(ctx.getApplicationContext(), call.getString("kind", "chime"));

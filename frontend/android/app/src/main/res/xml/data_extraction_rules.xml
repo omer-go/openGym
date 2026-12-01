@@ -6,5 +6,7 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="opengym-media/" />
+        <!-- The watch link is this phone's own (WatchLinkPlugin). -->
+        <exclude domain="sharedpref" path="watch_link.xml" />
     </cloud-backup>
 </data-extraction-rules>

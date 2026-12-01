@@ -1,0 +1,127 @@
+import { describe, expect, it } from 'vitest'
+import { checkLog, currentSet, setKey, tickLog, watchState, writeLog } from './watch-link.js'
+
+const row = (x = {}) => ({ w: 60, r: 8, done: false, ...x })
+const entry = (sets, x = {}) => ({ id: 'c_a', target: { mode: 'reps', sets: sets.length, reps: 8, weight: 60, bodyweight: false, inc: 2.5 }, sets, ...x })
+const state = (entries, x = {}) => ({ unit: 'kg', effort: 'rir', restSec: 90, workouts: [], active: { id: 's1', start: 1, cur: 0, entries }, ...x })
+const one = () => state([entry([row(), row()])])
+const log = (S, x = {}) => ({ t: 'log', id: 'a-1', s: setKey(S.active, 0, 0), w: 60, r: 8, e: 2, ek: 'rir', ...x })
+
+describe('watchState', () => {
+  it('shows no workout, and nothing for an edit or an earlier day', () => {
+    expect(watchState({ active: null }).a).toBe(0)
+    for (const k of ['editingWorkoutId', 'backfill']) {
+      const S = one(); S.active[k] = { x: 1 }
+      expect(watchState(S).a).toBe(0)
+    }
+  })
+  it('shows the current set', () => {
+    expect(watchState(one())).toMatchObject({ a: 1, s: 's1|0|c_a|0|2', n: [1, 2], p: [1, 1], w: 60, ws: 2.5, r: 8, rs: 1, ek: 'rir', e: null, u: 'kg' })
+  })
+  it('counts warm-ups apart and asks no rating for them', () => {
+    const S = state([entry([row({ phase: 'warmup' }), row(), row()])])
+    expect(watchState(S)).toMatchObject({ wu: 1, n: [1, 1], ek: 'none' })
+    S.active.entries[0].sets[0].done = true
+    expect(watchState(S)).toMatchObject({ n: [1, 2], ek: 'rir' })
+  })
+  it('steps a per-side total by two and says so', () => {
+    const S = one(); S.active.entries[0].target.side = true
+    expect(watchState(S)).toMatchObject({ rs: 2, side: 1 })
+  })
+  it('leaves rows it cannot log to the phone', () => {
+    const rows = [row({ type: 'dropset' }), row({ type: 'restpause' }), row({ sides: { L: {}, R: {} } })]
+    for (const r of rows) expect(watchState(state([entry([r])])).no).toBe(1)
+    expect(watchState(state([entry([{ sec: 30, done: false }], { target: { mode: 'time' } })])).no).toBe(1)
+  })
+  it('goes on to what is left, past the marked exercise, and says when all is done', () => {
+    const S = state([entry([row()]), entry([row({ done: true })]), entry([row()])])
+    S.active.cur = 1
+    expect(currentSet(S.active)).toEqual({ idx: 2, i: 0 })
+    S.active.entries.forEach(e => e.sets.forEach(s => { s.done = true }))
+    expect(watchState(S)).toEqual({ t: 'st', a: 2 })
+  })
+})
+
+describe('checkLog', () => {
+  const reason = (S, x) => checkLog(S, log(S, x)).reason
+  it('takes a log for the set it names', () => {
+    const S = one()
+    expect(checkLog(S, log(S))).toEqual({ status: 'ok', idx: 0, i: 0, w: 60, r: 8, effort: { f: 'rir', v: 2 } })
+  })
+  it('knows a repeat, also after the workout is finished', () => {
+    const S = one(); const m = log(S)
+    S.active = null
+    expect(checkLog(S, m, ['a-1']).status).toBe('dup')
+    expect(checkLog(S, m).reason).toBe('over')
+  })
+  it('never takes a done set, or it would be unticked', () => {
+    const S = one(); S.active.entries[0].sets[0].done = true
+    expect(checkLog(S, log(S)).reason).toBe('done')
+  })
+  it('refuses a log whose rows or exercises moved', () => {
+    const S = one(); const m = log(S)
+    S.active.entries[0].sets.push(row())
+    expect(checkLog(S, m).reason).toBe('stale')
+    S.active.entries[0].sets.pop(); S.active.entries[0].id = 'c_b'
+    expect(checkLog(S, m).reason).toBe('stale')
+    S.active.id = 's2'
+    expect(checkLog(S, m).reason).toBe('over')
+  })
+  it('refuses values that cannot be', () => {
+    const S = one()
+    for (const x of [{ w: -1 }, { w: 2001 }, { w: '60' }, { w: NaN }, { r: 1.5 }, { r: -1 }, { r: 1000 }, { r: null }, { e: -0.5 }, { e: 10.5 }, { e: 1.2 }, { e: '2' }, { s: 5 }]) {
+      expect(reason(S, x), JSON.stringify(x)).toBe('bad')
+    }
+  })
+  it('refuses a rating of the other kind', () => {
+    const S = one(); S.effort = 'rpe'
+    expect(reason(S, { e: 8 })).toBe('bad')
+    expect(checkLog(S, log(S, { e: 8, ek: 'rpe' })).effort).toEqual({ f: 'rpe', v: 8 })
+  })
+  it('ignores a message without a usable id', () => {
+    expect(checkLog(one(), { t: 'log' }).status).toBe('ignore')
+  })
+})
+
+describe('writeLog', () => {
+  it('carries a changed weight down, an unchanged one not', () => {
+    const S = one()
+    writeLog(S, { idx: 0, i: 0, w: 60, r: 7, effort: null })
+    expect(S.active.entries[0].sets[0]).toEqual(row({ r: 7 }))
+    writeLog(S, { idx: 0, i: 0, w: 62.5, r: 7, effort: null })
+    expect(S.active.entries[0].sets.map(s => s.w)).toEqual([62.5, 62.5])
+    expect(S.active.entries[0].sets[0].weightOrigin).toBe('manual')
+  })
+  it('keeps no rating apart from a rating of 0', () => {
+    const S = one()
+    writeLog(S, { idx: 0, i: 0, w: 60, r: 8, effort: { f: 'rir', v: 0 } })
+    expect(S.active.entries[0].sets[0].rir).toBe(0)
+    writeLog(S, { idx: 0, i: 0, w: 60, r: 8, effort: { f: 'rir', v: null } })
+    expect('rir' in S.active.entries[0].sets[0]).toBe(false)
+  })
+})
+
+describe('tickLog', () => {
+  it('ticks, stamps, and rests between sets', () => {
+    const S = one()
+    expect(tickLog(S, 0, 0, 77)).toEqual({ stop: false, rest: { sec: 90, idx: 0, i: 0 } })
+    expect(S.active.entries[0].sets[0]).toMatchObject({ done: true, at: 77 })
+    expect(S.active.entries[0].topW).toBeUndefined()
+  })
+  it('ends the last exercise without a rest', () => {
+    const S = state([entry([row()])])
+    expect(tickLog(S, 0, 0)).toEqual({ stop: true, rest: null })
+    expect(S.active.entries[0].topW).toBe(60)
+  })
+  it('rests into the next exercise, not into its warm-up', () => {
+    expect(tickLog(state([entry([row()]), entry([row()])]), 0, 0).rest).toBeTruthy()
+    expect(tickLog(state([entry([row()]), entry([row({ phase: 'warmup' }), row()])]), 0, 0).rest).toBe(null)
+  })
+  it('moves through a superset and rests after the round', () => {
+    const S = state([entry([row(), row()], { sg: 'g' }), entry([row(), row()], { id: 'c_b', sg: 'g' })])
+    expect(tickLog(S, 0, 0).rest).toBe(null)
+    expect(S.active.cur).toBe(1)
+    expect(tickLog(S, 1, 0).rest).toBeTruthy()
+    expect(S.active.cur).toBe(0)
+  })
+})

@@ -478,9 +478,9 @@ export const useStore = create((set, get) => {
     const S = get().S
     let owner = null
     try { owner = localStorage.getItem('gym_owner') } catch { /* unknown — the file is then nobody's */ }
-    await nativeSave(S)
-    await writeJsonFile(MIRROR_OWNER_FILE, { owner, ts: S._ts || 0 })
-  }).catch(() => {}))
+    const saved = await nativeSave(S)
+    return (await writeJsonFile(MIRROR_OWNER_FILE, { owner, ts: S._ts || 0 })) && saved
+  }).catch(() => false))
   // Mobile build: mirror the state into a file in the app's data directory (survives WebView
   // storage eviction) and keep the native reminder schedule in step with the weekly plan.
   // `now` skips the wait and returns the write, for a copy that replaced the last one wholesale.
@@ -1324,6 +1324,12 @@ export const useStore = create((set, get) => {
       // (lib/sync-merge.js stampChange).
       S._ts = stampChange(prev, S, Date.now())
       persist(S, push)
+    },
+    // Writes the file mirror now and says whether the copy in memory is really on this phone: in
+    // storage and in the file. The watch link confirms a set only then (lib/watch-bridge.js).
+    async flushMirror() {
+      if (storeLag || handedOver) return false
+      return (await nativePersist(true)) === true && !storeLag && !handedOver
     },
     // An edit of a saved workout (lib/session-edit.js) is saved or dropped like any other change:
     // the store's own sync takes it to the server, and a conflict on the way is settled by

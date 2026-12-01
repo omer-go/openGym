@@ -1,0 +1,118 @@
+// Android app: the link to the openGym watch app, through Gadgetbridge (WatchLinkPlugin.java).
+// Off until it is turned on in Settings. What is sent and decided lives in watch-link.js.
+import { useStore } from '../store/useStore.js'
+import { useUI } from '../store/useUI.js'
+import { MOBILE, isAndroid, onAppActive } from './mobile.js'
+import { checkLog, setKey, tickLog, watchState, writeLog } from './watch-link.js'
+
+let pluginP = null
+// In an object: the plugin proxy answers any property, `then` too, and would be awaited forever.
+const plugin = () => pluginP || (pluginP = (async () => {
+  if (!MOBILE || !(await isAndroid())) return null
+  const { registerPlugin } = await import('@capacitor/core')
+  return { link: registerPlugin('WatchLink') }
+})().catch(() => null))
+
+const HANDLED_KEY = 'gym_watch_handled'
+const readHandled = () => {
+  try { const v = JSON.parse(localStorage.getItem(HANDLED_KEY)); return Array.isArray(v) ? v : [] } catch { return [] }
+}
+const addHandled = id => {
+  try { localStorage.setItem(HANDLED_KEY, JSON.stringify([...readHandled(), id].slice(-50))) } catch { /* a repeat is then refused as done */ }
+}
+
+// The workout screen's own tick, while it is mounted: it knows what navigation and rest follow.
+let logger = null
+export const setWatchLogger = fn => { logger = fn; return () => { if (logger === fn) logger = null } }
+
+let enabled = false
+let lastSent = null
+let timer = null
+let chain = Promise.resolve()
+const unsaved = new Set()   // ticked in this run, but not yet known to be on the disk
+
+async function send(extra) {
+  if (!enabled || !useStore.getState().ready) return
+  const st = watchState(useStore.getState().S)
+  const json = JSON.stringify(st)
+  if (!extra && json === lastSent) return
+  const p = await plugin()
+  try {
+    await p?.link.send({ json: JSON.stringify({ ...st, ...extra }) })
+    lastSent = json
+  } catch { lastSent = null }
+}
+
+function apply({ idx, i, ...values }) {
+  const key = setKey(useStore.getState().S.active, idx, i)
+  useStore.getState().update(s => writeLog(s, { idx, i, ...values }), true)
+  const A = useStore.getState().S.active
+  // The save can join in another copy's changes; tick only the row that was asked for.
+  if (!A || setKey(A, idx, i) !== key || A.entries[idx].sets[i].done) return
+  if (logger) { logger(idx, i); return }
+  let after = null
+  useStore.getState().update(s => { after = tickLog(s, idx, i) }, true)
+  if (after?.stop) useUI.getState().stopRest()
+  if (after?.rest) useUI.getState().startRest(after.rest.sec, idx, { forSet: i })
+}
+
+async function onLog(msg) {
+  if (!useStore.getState().ready) return   // the watch asks again
+  const verdict = unsaved.has(msg.id) ? { status: 'again' } : checkLog(useStore.getState().S, msg, readHandled())
+  if (verdict.status === 'ignore') return
+  if (verdict.status === 'dup') return send({ ack: msg.id })
+  if (verdict.status === 'reject') return send({ rej: [msg.id, verdict.reason] })
+  if (verdict.status === 'ok') {
+    apply(verdict)
+    const A = useStore.getState().S.active
+    if (!A || setKey(A, verdict.idx, verdict.i) !== msg.s || !A.entries[verdict.idx].sets[verdict.i].done) {
+      return send({ rej: [msg.id, 'stale'] })
+    }
+    unsaved.add(msg.id)
+  }
+  // Confirmed only once it is really on the disk. Until then the watch keeps it and asks again.
+  if (!(await useStore.getState().flushMirror())) return
+  addHandled(msg.id)
+  unsaved.delete(msg.id)
+  return send({ ack: msg.id })
+}
+
+function onMessage(msg) {
+  if (msg?.t === 'hi') chain = chain.then(() => send({})).catch(() => {})
+  else if (msg?.t === 'log') chain = chain.then(() => onLog(msg)).catch(() => {})
+}
+
+/** Runs the link for as long as the app does. Returns its stop. */
+export function startWatchLink() {
+  if (!MOBILE) return () => {}
+  let gone = false
+  const offs = []
+  ;(async () => {
+    const p = await plugin()
+    if (!p || gone) return
+    enabled = !!(await p.link.config()).enabled
+    const h = await p.link.addListener('watch', ({ json }) => { try { onMessage(JSON.parse(json)) } catch { /* not ours */ } })
+    if (gone) { h.remove(); return }
+    offs.push(() => h.remove())
+    offs.push(useStore.subscribe((s, was) => {
+      if (!enabled || (s.S === was.S && s.ready === was.ready)) return
+      clearTimeout(timer)
+      timer = setTimeout(() => send(), 250)
+    }))
+    // Gadgetbridge forgets who it talks to when it restarts; each send introduces us again.
+    onAppActive(() => { if (!gone) send({}) })
+    send({})
+  })().catch(() => {})
+  return () => { gone = true; clearTimeout(timer); offs.forEach(f => f()) }
+}
+
+/** { enabled, device, installed } or null where there is no watch link. */
+export const watchConfig = async () => (await plugin())?.link.config() ?? null
+
+export async function setWatchConfig(patch) {
+  const c = await (await plugin()).link.setConfig(patch)
+  enabled = !!c.enabled
+  lastSent = null
+  send({})
+  return c
+}
