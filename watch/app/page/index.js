@@ -1,9 +1,10 @@
 import * as ble from '@zos/ble'
 import { createWidget, deleteWidget, widget, prop, align, text_style, setStatusBarVisible } from '@zos/ui'
 import { writeFileSync, readFileSync, rmSync } from '@zos/fs'
-import { setPageBrightTime, setWakeUpRelaunch } from '@zos/display'
+import * as display from '@zos/display'
+import { Vibrator, VIBRATOR_SCENE_SHORT_STRONG, VIBRATOR_SCENE_DURATION_LONG } from '@zos/sensor'
 import { createTimer, stopTimer } from '@zos/timer'
-import { createOutbox, ratings, statusOf } from '../lib/outbox'
+import { clock, createOutbox, ratings, statusOf } from '../lib/outbox'
 import { TYPE_OPEN, TYPE_CLOSE, TYPE_MESSAGE, PHONE_PORT, openFrame, closeFrame, messageFrame, readFrame, utf8Decode, utf8Encode } from '../lib/wire'
 import { DEV } from '../lib/dev'
 
@@ -55,6 +56,35 @@ function onData(index, data, size) {
   }
 }
 
+let vibrator = null
+
+function buzz(kind) {
+  try {
+    if (!vibrator) vibrator = new Vibrator()
+    vibrator.start({ mode: kind === 'end' ? VIBRATOR_SCENE_DURATION_LONG : VIBRATOR_SCENE_SHORT_STRONG })
+  } catch (e) { /* the screen still says it */ }
+}
+
+// The page only runs while the screen is on, so a rest keeps it on until it is over.
+let keptFor = ''
+function keepOn() {
+  const left = box.restLeft()
+  const now = left === null ? '' : String(Math.ceil((Date.now() + left) / 5000))
+  const paused = left !== null && box.restInfo().p
+  const want = paused ? 'p' : now
+  if (want === keptFor) return
+  keptFor = want
+  try { display.setPageBrightTime({ brightTime: left === null || paused ? 60000 : Math.max(60000, Math.round(left) + 15000) }) } catch (e) { /* off sooner */ }
+  const call = (name, o) => { try { if (display[name]) display[name](o) } catch (e) { /* off sooner */ } }
+  if (left === null || paused) {
+    call('resetDropWristScreenOff')
+    call('resetPalmScreenOff')
+  } else {
+    call('pauseDropWristScreenOff', { duration: Math.round(left) + 15000 })
+    call('pausePalmScreenOff', { duration: Math.round(left) + 15000 })
+  }
+}
+
 // --- the screen ---------------------------------------------------------------------------------
 
 let widgets = []
@@ -103,9 +133,9 @@ function message(title, sub) {
 function build(st) {
   if (!st) return message('openGym', 'Waiting for the phone')
   if (st.a === 0) return message('No workout', 'Start one in openGym on the phone')
+  if (box.restLeft() !== null) return buildRest(st)
   if (st.a === 2) return message('All sets done', 'Finish the workout on the phone')
-  text('', { y: 24, h: 34, text_size: 22, color: 0xb0b0b0 },
-    (st.wu ? 'Warm-up ' : 'Set ') + st.n[0] + ' of ' + st.n[1] + '  ·  ' + st.p[0] + '/' + st.p[1])
+  text('top', { y: 24, h: 34, text_size: 22, color: 0xb0b0b0 }, topText(st))
   text('', { y: 58, h: 66, text_size: 26, text_style: text_style.WRAP }, st.x)
   if (st.no) {
     text('', { y: 190, h: 100, color: 0xb0b0b0, text_style: text_style.WRAP }, 'Log this set on the phone')
@@ -124,6 +154,28 @@ function build(st) {
   }
 }
 
+const topText = st => {
+  const s = box.since()
+  return (st.wu ? 'Warm-up ' : 'Set ') + st.n[0] + ' of ' + st.n[1] + '  ·  ' + st.p[0] + '/' + st.p[1] +
+    (s === null ? '' : '  ·  +' + clock(s * 1000))
+}
+
+function buildRest(st) {
+  const r = box.restInfo()
+  text('', { y: 24, h: 34, text_size: 24, color: 0xb0b0b0 }, r.p ? 'Paused' : r.sw ? 'Switch sides' : 'Rest')
+  text('left', { y: 56, h: 84, text_size: 76 }, clock(box.restLeft()))
+  if (st.a === 1) {
+    text('', { y: 142, h: 34, text_size: 24, color: 0xb0b0b0, text_style: text_style.ELLIPSIS }, st.x)
+    if (!st.no) {
+      row('w', 180, weightText(st))
+      row('r', 252, repsText(st))
+    }
+  }
+  if (r.p) button('go', { x: 12, y: 326, w: 177, h: 76, text: 'Resume', text_size: 26 }, () => box.resumeRest())
+  else button('more', { x: 12, y: 326, w: 177, h: 76, text: '+15 s' }, () => box.addRest(15))
+  button('skip', { x: 201, y: 326, w: 177, h: 76, text: 'Skip', normal_color: 0x1f6fe0 }, () => box.skipRest())
+}
+
 function row(f, y, t) {
   button(f + '-', { x: 12, y: y, w: 84, h: 68, text: '−', text_size: 40 }, () => box.step(f, -1))
   button(f + '+', { x: 294, y: y, w: 84, h: 68, text: '+', text_size: 40 }, () => box.step(f, 1))
@@ -136,7 +188,9 @@ const shape = (st, kind) => JSON.stringify([st && [st.a, st.s, st.x, st.n, st.p,
 function draw() {
   const st = box.st
   const [line, kind] = statusOf(box)
-  const now = shape(st, kind)
+  const left = box.restLeft()
+  const r = left === null ? null : box.restInfo()
+  const now = shape(st, [kind, !!r, r && r.p, r && r.sw])
   if (now !== drawn) {
     drawn = now
     widgets.forEach(w => deleteWidget(w))
@@ -150,7 +204,9 @@ function draw() {
     set('w', weightText(st))
     set('r', repsText(st))
   }
+  if (left === null) { if (st && st.a === 1) set('top', topText(st)) } else set('left', clock(left))
   set('status', line)
+  keepOn()
 }
 
 Page({
@@ -158,12 +214,13 @@ Page({
     // The title bar would cover the first line.
     try { setStatusBarVisible(false) } catch (e) { /* only the line is lost */ }
     try {
-      setPageBrightTime({ brightTime: 60000 })
-      setWakeUpRelaunch({ relaunch: true })
+      display.setPageBrightTime({ brightTime: 60000 })
+      display.setWakeUpRelaunch({ relaunch: true })
     } catch (e) { /* the app still works, the screen just turns off sooner */ }
     box = createOutbox({
       send: m => transmit(messageFrame(sidePort || PHONE_PORT, m)),
       save: saveFile,
+      buzz: buzz,
       now: () => Date.now(),
       id: () => Date.now().toString(36) + '-' + Math.floor(Math.random() * 1e9).toString(36)
     }, readFile())
@@ -185,6 +242,7 @@ Page({
   },
   onDestroy() {
     if (timer) stopTimer(timer)
+    try { if (vibrator) vibrator.stop() } catch (e) { /* nothing to stop */ }
     if (sidePort) transmit(closeFrame(sidePort))
     ble.removeListener()
     ble.disConnect()

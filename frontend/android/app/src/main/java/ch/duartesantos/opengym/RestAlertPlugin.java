@@ -55,6 +55,7 @@ public class RestAlertPlugin extends Plugin {
         data.put("totalMs", totalMs);
         data.put("leftMs", leftMs);
         data.put("paused", paused);
+        WatchLinkPlugin.wakeIfOn();   // so that the watch hears of it too
         instance.notifyListeners("rest", data);
     }
 

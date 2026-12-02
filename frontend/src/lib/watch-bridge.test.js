@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const t = vi.hoisted(() => ({ S: null, flush: true, sent: [], hear: null, failSend: false }))
+const t = vi.hoisted(() => ({ S: null, flush: true, sent: [], hear: null, failSend: false, timer: null, added: [], skipped: 0, resumed: 0, ui: null, gate: null }))
 vi.mock('./mobile.js', () => ({ MOBILE: true, isAndroid: async () => true, onAppActive: () => {} }))
 vi.mock('@capacitor/core', () => ({
   registerPlugin: () => ({
     config: async () => ({ enabled: true }),
-    send: async ({ json }) => { if (t.failSend) throw new Error('no link'); t.sent.push(JSON.parse(json)) },
+    send: async ({ json }) => { await t.gate; if (t.failSend) throw new Error('no link'); t.sent.push(JSON.parse(json)) },
     addListener: async (_, fn) => { t.hear = fn; return { remove() {} } }
   })
 }))
@@ -18,7 +18,17 @@ vi.mock('../store/useStore.js', () => {
   }
   return { useStore: { getState: () => api, subscribe: () => () => {} } }
 })
-vi.mock('../store/useUI.js', () => ({ useUI: { getState: () => ({ stopRest() {}, startRest() {} }) } }))
+vi.mock('../store/useUI.js', () => ({
+  useUI: {
+    getState: () => ({
+      timer: t.timer, startRest() {},
+      resumeRest() { t.resumed++; const { paused, ...r } = t.timer; t.timer = { ...r, endsAt: Date.now() + r.left * 1000 } },
+      stopRest() { t.skipped++; t.timer = null },
+      addRest(s) { t.added.push(s); t.timer = { ...t.timer, endsAt: t.timer.endsAt + s * 1000 } }
+    }),
+    subscribe: fn => { t.ui = fn; return () => {} }
+  }
+}))
 
 const settle = () => new Promise(r => setTimeout(r, 20))
 const tell = async m => { t.hear({ json: JSON.stringify(m) }); await settle() }
@@ -39,7 +49,7 @@ describe('watch bridge', () => {
   beforeEach(async () => {
     const kept = {}
     vi.stubGlobal('localStorage', { getItem: k => kept[k] ?? null, setItem: (k, v) => { kept[k] = String(v) } })
-    Object.assign(t, { flush: true, failSend: false, hear: null })
+    Object.assign(t, { timer: null, added: [], skipped: 0, resumed: 0, flush: true, failSend: false, hear: null })
     const set = () => ({ w: 60, r: 8, done: false })
     t.S = { unit: 'kg', effort: 'rir', restSec: 90, workouts: [], active: { id: 's1', start: 1, cur: 0, entries: [
       { id: 'c_a', target: { mode: 'reps', sets: 2, reps: 8, weight: 60, inc: 2.5 }, sets: [set(), set()] }
@@ -90,5 +100,67 @@ describe('watch bridge', () => {
   it('answers a hello with what to show', async () => {
     await tell({ t: 'hi' })
     expect(t.sent).toMatchObject([{ t: 'st', a: 1, w: 60, r: 8 }])
+  })
+
+  describe('rest', () => {
+    const start = () => { t.timer = { left: 60, total: 90, endsAt: Date.now() + 60000 } }
+    const later = () => new Promise(r => setTimeout(r, 320))
+    it('is sent along with the set, without another message each second', async () => {
+      start()
+      t.ui({ timer: t.timer }, { timer: null })
+      await later()
+      expect(t.sent).toMatchObject([{ t: 'st', a: 1, rt: { id: String(t.timer.endsAt), T: 90000 } }])
+      const was = t.timer
+      t.timer = { ...was, left: 59 }
+      t.ui({ timer: t.timer }, { timer: was })
+      await later()
+      expect(t.sent.length).toBe(1)
+      t.ui({ timer: t.timer }, { timer: null })
+      await later()
+      expect(t.sent.length).toBe(1)
+      t.ui({ timer: null }, { timer: t.timer })
+      t.timer = null
+      await later()
+      expect(t.sent.at(-1).rt).toBe(undefined)
+    })
+    it('is not sent twice when a hello is still on its way out', async () => {
+      start()
+      t.ui({ timer: t.timer }, { timer: null })
+      await new Promise(r => setTimeout(r, 240))
+      let open
+      t.gate = new Promise(r => { open = r })
+      t.hear({ json: JSON.stringify({ t: 'hi' }) })
+      await later()
+      open()
+      t.gate = null
+      await settle()
+      expect(t.sent.length).toBe(1)
+    })
+    it('gets longer once, however often the watch asks', async () => {
+      start()
+      const m = { t: 'rest', id: 'b-1', r: String(t.timer.endsAt), a: 15 }
+      await tell(m)
+      await tell(m)
+      expect(t.added).toEqual([15])
+      expect(answers()).toMatchObject([{ ack: 'b-1' }, { ack: 'b-1', rt: { id: String(t.timer.endsAt) } }])
+    })
+    it('is resumed once, however often the watch asks, and not skipped', async () => {
+      t.timer = { left: 40, total: 90, endsAt: 1, paused: true }
+      const m = { t: 'rest', id: 'b-1', r: '1p40', a: 0, x: 1 }
+      await tell(m)
+      await tell(m)
+      expect([t.resumed, t.skipped]).toEqual([1, 0])
+      expect(answers()).toMatchObject([{ ack: 'b-1', rt: { id: String(t.timer.endsAt), l: expect.any(Number) } }, { ack: 'b-1' }])
+      expect(answers()[0].rt.p).toBe(undefined)
+    })
+    it('is skipped, and a late skip leaves the next one alone', async () => {
+      start()
+      const m = { t: 'rest', id: 'b-1', r: String(t.timer.endsAt), a: 0 }
+      await tell(m)
+      t.timer = { left: 90, total: 90, endsAt: Date.now() + 90000 }
+      await tell(m)
+      expect(t.skipped).toBe(1)
+      expect(answers().map(a => !!a.rt)).toEqual([false, true])
+    })
   })
 })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkLog, currentSet, setKey, tickLog, watchState, writeLog } from './watch-link.js'
+import { checkLog, checkRest, currentSet, restState, setKey, tickLog, watchState, writeLog } from './watch-link.js'
 
 const row = (x = {}) => ({ w: 60, r: 8, done: false, ...x })
 const entry = (sets, x = {}) => ({ id: 'c_a', target: { mode: 'reps', sets: sets.length, reps: 8, weight: 60, bodyweight: false, inc: 2.5 }, sets, ...x })
@@ -123,5 +123,35 @@ describe('tickLog', () => {
     expect(S.active.cur).toBe(1)
     expect(tickLog(S, 1, 0).rest).toBeTruthy()
     expect(S.active.cur).toBe(0)
+  })
+})
+
+describe('rest', () => {
+  const T = { left: 90, total: 90, endsAt: 100000 }
+  it('says how long is left and names the rest by its end', () => {
+    expect(restState(T, 40000)).toEqual({ id: '100000', l: 60000, T: 90000 })
+    expect(restState({ ...T, kind: 'switch' }, 40000).sw).toBe(1)
+    expect(restState({ ...T, paused: true, left: 33 }, 999999)).toEqual({ id: '100000p33', l: 33000, T: 90000, p: 1 })
+  })
+  it('is nothing without a timer, when ready, or when over', () => {
+    for (const tm of [null, { ...T, ready: true }, { ...T, endsAt: 40000 }]) expect(restState(tm, 40000)).toBe(null)
+  })
+  it('takes a command for the running rest only', () => {
+    const m = { id: 'a-1', r: '100000', a: 15 }
+    expect(checkRest(T, m, 40000)).toEqual({ status: 'ok', add: 15 })
+    expect(checkRest(T, { ...m, a: 0 }, 40000)).toEqual({ status: 'ok', add: 0 })
+    for (const x of [{ r: '1' }, { a: -15 }, { a: 1.5 }, { a: 901 }, { a: '15' }])
+      expect(checkRest(T, { ...m, ...x }, 40000)).toEqual({ status: 'ack' })
+    expect(checkRest(null, m, 40000)).toEqual({ status: 'ack' })
+    expect(checkRest(T, m, 100000)).toEqual({ status: 'ack' })
+    expect(checkRest(T, { ...m, id: 'a b' }, 40000)).toEqual({ status: 'ignore' })
+  })
+  it('resumes a paused rest only, and adds after it', () => {
+    const P = { ...T, paused: true, left: 33 }
+    const m = { id: 'a-1', r: '100000p33', a: 0, x: 1 }
+    expect(checkRest(P, m, 40000)).toEqual({ status: 'ok', add: 0, go: true })
+    expect(checkRest(P, { ...m, a: 15 }, 40000)).toEqual({ status: 'ok', add: 15, go: true })
+    expect(checkRest(T, { ...m, r: '100000' }, 40000)).toEqual({ status: 'ack' })
+    expect(checkRest(P, { ...m, r: '100000' }, 40000)).toEqual({ status: 'ack' })
   })
 })

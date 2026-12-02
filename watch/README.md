@@ -39,7 +39,10 @@ Never hand out a `--dev` build. Open the `.zab` from `watch/app/dist` with Gadge
 only accepts this app, never firmware, and only from adb. Set `WATCH_DEVICE` (the watch's address)
 and `WATCH_SERIAL` (the phone's adb serial):
 
-    watch.py shot out.bmp | install app.zab | act w+   (w- r+ r- log, e0 to e5; act needs --dev)
+    watch.py shot out.bmp | install app.zab | act w+   (w- r+ r- log more skip go, e0 to e5; act needs --dev)
+
+`act` presses a button by its name: `w±`/`r±` weight and reps, `e0`…`e5` the rating, `log`, and
+on the rest screen `more` (+15 s), `go` (Resume) and `skip`. A release build ignores it.
 
 ## Messages
 
@@ -47,6 +50,8 @@ JSON in UTF-8. Watch to phone:
 
     {"t":"hi"}                              show me what is current
     {"t":"log", k, id, s, w, r, e, ek}      log set s
+    {"t":"rest", k, id, r, a}               add a seconds to rest r, or skip it with a 0
+    {"t":"rest", k, id, r, a, x:1}          resume paused rest r, then add a (a 0 is no skip here)
 
 `k` is a secret the phone made up and hands to the watch, so another app on the phone cannot log
 sets; `id` is at most 40 of `A-Z a-z 0-9 _ -`; `e` is the rating or null, `ek` which kind it is.
@@ -66,8 +71,48 @@ are done. With `a` 1:
 | `ek`, `e` | `rir`, `rpe` or `none`, and the rating already there |
 | `u`, `bw` | unit; 1 for bodyweight |
 
+With `a` 1 or 2 and a rest running it carries `rt`: `id` names the rest and its end, `l` the
+milliseconds left when it was sent, `T` the whole rest, `p` 1 when paused, `sw` 1 for the pause
+between two sides. The watch counts down and buzzes by itself, 10 seconds before the end and at the
+end. A command for a rest whose `id` is no longer current is answered with `ack` and changes
+nothing, so a repeat never adds time twice. The watch sends one at a time.
+
 It also carries `ack: id` for a saved set or `rej: [id, reason]`: `done` already ticked, `stale`
 the sets changed, `over` another or no workout, `phone` log it there, `bad` values.
+
+## Rest timer
+
+The phone owns the rest; the watch shows it and counts down from `rt` by itself, so it does not need
+a message each second (the phone sends `rt` again only when the rest changes: started, longer,
+paused, resumed, skipped, over). The watch buzzes short 10 seconds before the end and long at the
+end, and keeps its screen on while a rest runs. The phone still gives its own end alert, once.
+
+On the watch the rest screen has **+15 s** (or **Resume** while paused) and **Skip**. A press acts on
+the watch at once and goes to the phone as a `rest` command, repeated until answered:
+
+- +15 s while a command is still out adds up and goes as one.
+- Skip wins over anything still pending.
+- Resume (`x:1`) starts the watch's countdown from what was left. Time added before the answer
+  goes with it, and a newer `rt` that is still paused does not stop the watch again.
+- The phone checks `r` against its current rest (`checkRest` in `watch-link.js`): a running rest is
+  named by its end, a paused one by `<end>p<seconds left>`, so a late repeat finds no match, gets
+  `ack`, and changes nothing. `x:1` is only taken for a paused rest.
+
+Changes made in the phone's notification (pause, ±, skip) come from native code while the page may
+be asleep; `RestAlertPlugin.emit` wakes the page through `WatchLinkPlugin.wakeIfOn` so that the
+watch hears of them too. `app-front.js` tells the page whether the app itself is on screen, since
+waking makes a hidden page look visible for a moment and the end of the rest is then still the
+native alarm's to announce.
+
+## Testing on the real watch
+
+    node --test watch/test/*.mjs                                          # watch logic
+    cd frontend && npx vitest run src/lib/watch-link.test.js src/lib/watch-bridge.test.js src/store/useUI.native-rest.test.js
+
+On devices: build with `--dev`, `watch.py install` it, rebuild and `adb install -r` the phone app
+when its side changed. Installing either closes it: open openGym on the phone (the workout is
+kept) and the app on the watch again. Then drive the watch with `watch.py act` and look with
+`watch.py shot`; `adb logcat` shows the phone's notifications. Install the release build last.
 
 ## When a set counts as saved
 

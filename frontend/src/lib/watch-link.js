@@ -77,6 +77,33 @@ export function watchState(S) {
   return st
 }
 
+/**
+ * The running rest as the watch gets it, or null. The id names the rest and its end, so a command
+ * for it that comes twice no longer matches the second time. l is the time left when this is sent.
+ */
+export function restState(tm, now = Date.now()) {
+  if (!tm || tm.ready) return null
+  const l = tm.paused ? Math.round(tm.left * 1000) : tm.endsAt - now
+  if (!(l > 0)) return null
+  return {
+    id: tm.paused ? `${tm.endsAt}p${tm.left}` : String(tm.endsAt),
+    l, T: Math.round((tm.total || 0) * 1000),
+    ...(tm.paused ? { p: 1 } : {}), ...(tm.kind === 'switch' ? { sw: 1 } : {})
+  }
+}
+
+/**
+ * A rest command: { status: 'ignore' | 'ack' } or { status: 'ok', add, go }. add 0 without go skips;
+ * go (x: 1 from the watch) resumes a paused rest first, then adds.
+ */
+export function checkRest(tm, msg, now = Date.now()) {
+  if (typeof msg?.id !== 'string' || !/^[\w-]{1,40}$/.test(msg.id)) return { status: 'ignore' }
+  const rt = restState(tm, now)
+  if (!rt || msg.r !== rt.id || !Number.isInteger(msg.a) || msg.a < 0 || msg.a > 900) return { status: 'ack' }
+  if (msg.x === 1) return rt.p ? { status: 'ok', add: msg.a, go: true } : { status: 'ack' }
+  return { status: 'ok', add: msg.a }
+}
+
 const num = v => typeof v === 'number' && Number.isFinite(v)
 
 /**

@@ -6,7 +6,8 @@
 // The native side is mocked at lib/rest-alert.js; MOBILE is on, so useUI takes the app's path.
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
 
-const h = vi.hoisted(() => ({ native: null }))
+const h = vi.hoisted(() => ({ native: null, front: true }))
+vi.mock('../lib/app-front.js', () => ({ appInFront: () => h.front }))
 vi.mock('../lib/mobile.js', async importOriginal => ({ ...(await importOriginal()), MOBILE: true }))
 vi.mock('../lib/rest-alert.js', () => ({
   armRestAlert: vi.fn(() => Promise.resolve(true)),
@@ -22,7 +23,7 @@ import { useUI } from './useUI.js'
 import { useStore } from './useStore.js'
 import { api } from '../lib/api.js'
 import { armRestAlert, disarmRestAlert, holdRestAlert } from '../lib/rest-alert.js'
-import { beep, chime } from '../lib/sound.js'
+import { alertBuzz, beep, chime } from '../lib/sound.js'
 import { toneNative } from '../lib/rest-alert.js'
 
 const hide = hidden => {
@@ -229,5 +230,39 @@ describe('the notification’s own buttons', () => {
     useUI.getState().startRest(90)
     h.native({ type: 'skip' })
     expect(useUI.getState().timer).toBe(null)
+  })
+})
+
+describe('a page shown only so that it can answer the watch', () => {
+  afterEach(() => { h.front = true })
+  it('leaves the end of the rest to the native alarm', () => {
+    useUI.setState({ timerFlashId: 0 })
+    useStore.setState({ S: { ...useStore.getState().S, timerFlash: true } })
+    useUI.getState().startRest(30)
+    h.front = false
+    hide(true)
+    vi.advanceTimersByTime(28_000)
+    hide(false)
+    alertBuzz.mockClear(); toneNative.mockClear(); beep.mockClear(); chime.mockClear()
+    vi.advanceTimersByTime(3_000)
+    for (const f of [alertBuzz, toneNative, beep, chime]) expect(f).not.toHaveBeenCalled()
+    expect(useUI.getState().timerFlashId).toBe(0)
+  })
+  it('does not announce the end of a hold either', () => {
+    useUI.getState().startWork(30, 'Plank', null)
+    h.front = false
+    hide(true)
+    vi.advanceTimersByTime(28_000)
+    hide(false)
+    alertBuzz.mockClear(); toneNative.mockClear(); beep.mockClear(); chime.mockClear()
+    vi.advanceTimersByTime(3_000)
+    for (const f of [alertBuzz, toneNative, beep, chime]) expect(f).not.toHaveBeenCalled()
+  })
+  it('adds time from the clock, not from the last tick it got', () => {
+    useUI.getState().startRest(90)
+    const end = useUI.getState().timer.endsAt
+    useUI.setState({ timer: { ...useUI.getState().timer, left: 895 } })
+    useUI.getState().addRest(15)
+    expect(useUI.getState().timer.endsAt).toBe(end + 15_000)
   })
 })

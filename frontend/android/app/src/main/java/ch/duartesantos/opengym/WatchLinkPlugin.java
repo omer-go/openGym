@@ -90,6 +90,12 @@ public class WatchLinkPlugin extends Plugin {
         }, WatchLinkReceiver.HOLD_MS);
     }
 
+    /** For a change made in the notification, which a sleeping page would not pass on. Main thread only. */
+    static void wakeIfOn() {
+        WatchLinkPlugin p = instance;
+        if (p != null && enabled(p.getContext())) p.wakePage();
+    }
+
     static void release(BroadcastReceiver.PendingResult result) {
         synchronized (held) {
             if (!held.remove(result)) return;

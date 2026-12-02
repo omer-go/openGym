@@ -6,6 +6,11 @@ const QUIET_MS = 8000      // no answer for this long: say so
 const REFRESH_MS = 60000   // an update from the phone can get lost; ask now and then
 const GUARD_MS = 700       // a second tap must not log the set that just appeared
 
+const REST_MAX_MS = 15 * 60000
+const NUDGE_MS = 10000
+const LATE_MS = 5000       // an end this long ago is not worth a buzz
+const NEAR_MS = 3000       // the phone's end can come this much before ours
+
 const round = v => Math.round(v * 100) / 100
 const num = v => typeof v === 'number' && isFinite(v)
 
@@ -16,7 +21,7 @@ const readPending = text => {
   } catch (e) { return null }
 }
 
-/** io: send(object) → whether it went out, save(text, '' clears) → whether it was kept, now(), id(). */
+/** io: buzz('nudge' | 'end'), send(object) → whether it went out, save(text, '' clears) → whether it was kept, now(), id(). */
 export function createOutbox(io, saved) {
   const box = {
     st: null,        // the last thing the phone showed
@@ -27,6 +32,14 @@ export function createOutbox(io, saved) {
     quiet: false
   }
   let k = null
+  let rest = null    // { id, end, left when paused, T, p, sw, nudged, over }
+  let out = null     // the rest command on its way: { id, r, a, x when it resumes }
+  let outAt = 0
+  let outTries = 0
+  let more = 0       // seconds to add, and whether to skip, once that one is answered
+  let skipNext = false
+  let goNext = false  // resume, once that one is answered
+  let since = 0      // when the last rest ended
   let shownAt = 0
   let askedAt = 0    // the last message that wants an answer
   let waiting = 0    // when the first unanswered one went out
@@ -40,6 +53,119 @@ export function createOutbox(io, saved) {
   const sendPending = () => {
     const p = box.pending
     return ask({ t: 'log', k: k, id: p.id, s: p.s, w: p.w, r: p.r, e: p.e, ek: p.ek })
+  }
+
+  const added = () => ((out ? out.a : 0) + more) * 1000
+  const skipping = () => skipNext || (!!out && out.a === 0 && !out.x)
+
+  /** Milliseconds left of the rest on the screen, or null when there is none. */
+  box.restLeft = () => {
+    if (!rest || rest.over || skipping()) return null
+    const l = (rest.p ? rest.left : rest.end - io.now()) + added()
+    return Math.max(0, Math.min(Math.max(REST_MAX_MS, rest.T), l))
+  }
+  box.restInfo = () => rest
+  /** Seconds since the rest ended, or null. */
+  box.since = () => (since && box.restLeft() === null ? Math.max(0, Math.floor((io.now() - since) / 1000)) : null)
+
+  const sendOut = () => {
+    outAt = io.now()
+    return ask(out.x ? { t: 'rest', k: k, id: out.id, r: out.r, a: out.a, x: 1 } : { t: 'rest', k: k, id: out.id, r: out.r, a: out.a })
+  }
+  function flushRest() {
+    if (!rest || rest.over) { out = null; more = 0; skipNext = false; goNext = false; return }
+    if (out || (!more && !skipNext && !goNext)) return
+    out = { id: io.id(), r: rest.id, a: skipNext ? 0 : more }
+    // A skip makes a resume pointless; time added along with a resume is not a skip.
+    if (goNext && !skipNext) out.x = 1
+    more = 0
+    skipNext = false
+    goNext = false
+    outTries = 0
+    sendOut()
+  }
+  // Over, whoever ended it. The set screen that comes back must not take a tap meant for this one.
+  function endRest(at, buzz) {
+    rest.over = true
+    since = at
+    shownAt = io.now()
+    if (buzz) io.buzz('end')
+    flushRest()
+  }
+  function takeRest(msg) {
+    const rt = msg.rt
+    const ok = msg.a !== 0 && rt && typeof rt.id === 'string' && num(rt.l) && rt.l > 0
+    if (out && (msg.ack === out.id || !ok || rt.id !== out.r)) {
+      const wasSkip = out.a === 0 && !out.x
+      out = null
+      // Skipped on the watch and gone on the phone: that end was already seen.
+      if (wasSkip && !ok && rest && !rest.over) { rest.over = true }
+    }
+    if (!ok) {
+      if (rest && !rest.over) {
+        const l = rest.end - io.now()
+        endRest(Math.min(io.now(), rest.p ? io.now() : rest.end), msg.a !== 0 && !rest.p && l < NEAR_MS && l > -LATE_MS)
+      }
+    } else if (!rest || rest.id !== rt.id) {
+      if (rest && rest.s !== msg.s) { more = 0; skipNext = false; goNext = false }   // meant for the last set's rest
+      rest = {
+        s: msg.s,
+        id: rt.id, end: io.now() + rt.l, left: rt.l, T: num(rt.T) ? rt.T : rt.l, p: !!rt.p, sw: !!rt.sw,
+        nudged: rt.l <= NUDGE_MS, over: false
+      }
+      // Resumed here and not yet heard there: keep counting.
+      if (rest.p && goNext) { rest.p = false; rest.end = io.now() + rest.left }
+    } else if (!rest.p) {
+      rest.end = Math.min(rest.end, io.now() + rt.l)   // a late message must not make it longer
+    }
+    if (msg.a === 0) since = 0
+    flushRest()
+  }
+
+  /** Makes the rest longer. Shown at once. */
+  box.addRest = sec => {
+    const l = box.restLeft()
+    if (l === null || !k || l + sec * 1000 > REST_MAX_MS) return
+    more += sec
+    if (rest.nudged && l + sec * 1000 > NUDGE_MS) rest.nudged = false
+    flushRest()
+  }
+  /** Resumes a paused rest. It counts down at once; the phone follows. */
+  box.resumeRest = () => {
+    if (box.restLeft() === null || !k || !rest.p) return
+    rest.p = false
+    rest.end = io.now() + rest.left
+    goNext = true
+    flushRest()
+  }
+  box.skipRest = () => {
+    if (box.restLeft() === null || !k) return
+    more = 0
+    goNext = false
+    skipNext = true
+    since = io.now()
+    shownAt = since
+    flushRest()
+  }
+
+  function tickRest() {
+    const now = io.now()
+    if (!rest || rest.over) return
+    const l = box.restLeft()
+    if (l === null) {
+      if (!rest.p && now >= rest.end) { rest.over = true; flushRest() }   // skipped here, over there by now
+    } else if (!rest.p) {
+      const end = rest.end + added()
+      if (l <= 0) endRest(end, now - end <= LATE_MS)
+      else if (l <= NUDGE_MS && !rest.nudged) {
+        rest.nudged = true
+        if (l > NEAR_MS) io.buzz('nudge')
+      }
+    }
+    if (out && now - outAt >= RETRY[Math.min(outTries, RETRY.length - 1)]) {
+      outTries++
+      sendOut()
+    }
   }
 
   function take(st) {
@@ -77,11 +203,13 @@ export function createOutbox(io, saved) {
       io.save('')
     }
     take(msg)
+    takeRest(msg)
     // A new secret means what was sent before was thrown away.
     if (box.pending && newKey) sendPending()
   }
 
-  box.canLog = () => !!box.st && box.st.a === 1 && !box.st.no && !box.pending && io.now() - shownAt >= GUARD_MS
+  box.canLog = () => !!box.st && box.st.a === 1 && !box.st.no && !box.pending &&
+    box.restLeft() === null && io.now() - shownAt >= GUARD_MS
 
   box.step = (f, dir) => {
     const st = box.st
@@ -98,6 +226,7 @@ export function createOutbox(io, saved) {
     if (!io.save(JSON.stringify(p))) { box.note = { t: 'full' }; return false }
     box.pending = p
     box.note = null
+    since = 0
     tries = 0
     waiting = 0
     sendPending()
@@ -106,6 +235,7 @@ export function createOutbox(io, saved) {
 
   /** Every second or so while the app is on. */
   box.tick = () => {
+    tickRest()
     const now = io.now()
     const due = box.pending || !box.st ? RETRY[Math.min(tries, RETRY.length - 1)] : REFRESH_MS
     if (now - askedAt >= due) {
@@ -117,6 +247,12 @@ export function createOutbox(io, saved) {
     box.quiet = !!waiting && now - waiting >= QUIET_MS
   }
   return box
+}
+
+/** 95000 → 1:35. Rounded up, as the phone's notification does, so 0:00 is the end. */
+export function clock(ms) {
+  const s = Math.ceil(ms / 1000)
+  return Math.floor(s / 60) + ':' + ('0' + s % 60).slice(-2)
 }
 
 export const REASONS = {

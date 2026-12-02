@@ -1,15 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createOutbox, statusOf } from '../app/lib/outbox.js'
+import { clock, createOutbox, statusOf } from '../app/lib/outbox.js'
 
 const ST = { t: 'st', a: 1, k: 'K', s: 'ws|0|bench|1|4', x: 'Bench', n: [2, 4], p: [1, 5], w: 80, ws: 2.5, r: 8, rs: 1, ek: 'rir', e: null, u: 'kg' }
 const NEXT = { ...ST, s: 'ws|0|bench|2|4', n: [3, 4] }
 
 function rig(saved = '') {
-  const r = { sent: [], file: saved, time: 1000, n: 0, ok: true }
+  const r = { sent: [], file: saved, time: 1000, n: 0, ok: true, buzzes: [] }
   r.box = createOutbox({
     send: m => { r.sent.push(m); return true },
     save: t => { if (r.ok) r.file = t; return r.ok },
+    buzz: b => r.buzzes.push(b),
     now: () => r.time, id: () => 'id' + ++r.n
   }, saved)
   r.wait = ms => { for (let t = 0; t < ms; t += 1000) { r.time += 1000; r.box.tick() } }
@@ -133,4 +134,218 @@ test('a broken file is as good as none, and junk messages are ignored', () => {
   const r = rig()
   for (const m of [null, 'x', {}, { t: 'st' }, { t: 'st', a: 9 }]) r.box.onMessage(m)
   assert.equal(r.box.st, null)
+})
+
+const rt = (l = 60000, x = {}) => ({ ...NEXT, rt: { id: 'A', l, T: 90000, ...x } })
+const resting = (l, x) => { const r = ready(); r.box.onMessage(rt(l, x)); return r }
+const cmds = r => r.sent.filter(m => m.t === 'rest')
+
+test('a rest counts down, buzzes twice, and counts on from its end', () => {
+  const r = resting(30000)
+  r.wait(19000)
+  assert.deepEqual(r.buzzes, [])
+  r.wait(1000)
+  assert.deepEqual(r.buzzes, ['nudge'])
+  r.wait(10000)
+  assert.deepEqual(r.buzzes, ['nudge', 'end'])
+  assert.equal(r.box.restLeft(), null)
+  r.wait(7000)
+  assert.equal(r.box.since(), 7)
+  r.box.onMessage(NEXT)
+  assert.deepEqual(r.buzzes, ['nudge', 'end'])
+})
+
+test('a late state of a rest that ended here does not bring it back', () => {
+  const r = resting(5000)
+  r.wait(6000)
+  r.box.onMessage(rt(500))
+  assert.equal(r.box.restLeft(), null)
+  assert.deepEqual(r.buzzes, ['end'])
+})
+
+test('a repeated state never makes a rest longer', () => {
+  const r = resting(30000)
+  r.time += 4000
+  r.box.onMessage(rt(29000))
+  assert.equal(r.box.restLeft(), 26000)
+  r.box.onMessage(rt(25000))
+  assert.equal(r.box.restLeft(), 25000)
+})
+
+test('the end the phone tells first is buzzed once, a skip on the phone is not', () => {
+  const r = resting(20000)
+  r.wait(18500)
+  r.box.onMessage(NEXT)
+  assert.deepEqual(r.buzzes, ['nudge', 'end'])
+  const s = resting(60000)
+  s.box.onMessage(NEXT)
+  s.wait(70000)
+  assert.deepEqual(s.buzzes, [])
+})
+
+test('an end that passed while the screen was off is not buzzed late', () => {
+  const r = resting(30000)
+  r.time += 60000
+  r.box.tick()
+  assert.deepEqual(r.buzzes, [])
+  assert.equal(r.box.since(), 30)
+})
+
+test('time is added at once, sent once, and repeated unchanged until answered', () => {
+  const r = resting(60000)
+  r.box.addRest(15)
+  assert.equal(r.box.restLeft(), 75000)
+  r.wait(9000)
+  assert.ok(cmds(r).length >= 2)
+  assert.equal(new Set(cmds(r).map(m => JSON.stringify(m))).size, 1)
+  assert.deepEqual(cmds(r)[0], { t: 'rest', k: 'K', id: cmds(r)[0].id, r: 'A', a: 15 })
+  r.box.onMessage({ ...rt(66000, { id: 'B' }), ack: cmds(r)[0].id })
+  assert.equal(r.box.restLeft(), 66000)
+  const n = cmds(r).length
+  r.wait(20000)
+  assert.equal(cmds(r).length, n)
+})
+
+test('further taps wait for the first answer and then name the new rest', () => {
+  const r = resting(60000)
+  r.box.addRest(15); r.box.addRest(15); r.box.addRest(15)
+  assert.equal(r.box.restLeft(), 105000)
+  assert.equal(cmds(r).length, 1)
+  r.box.onMessage({ ...rt(75000, { id: 'B' }), ack: cmds(r)[0].id })
+  assert.deepEqual([cmds(r)[1].r, cmds(r)[1].a], ['B', 30])
+  assert.equal(r.box.restLeft(), 105000)
+})
+
+test('time added in the last seconds keeps the watch from calling the end too early', () => {
+  const r = resting(12000)
+  r.wait(10000)
+  r.box.addRest(15)
+  r.wait(4000)
+  assert.deepEqual(r.buzzes, ['nudge'])
+  assert.equal(r.box.restLeft(), 13000)
+})
+
+test('an added time the phone was too late for is called as the end', () => {
+  const r = resting(12000)
+  r.wait(11000)
+  r.box.addRest(15)
+  r.wait(2000)
+  r.buzzes.length = 0
+  r.box.onMessage({ ...NEXT, ack: cmds(r)[0].id })
+  assert.deepEqual(r.buzzes, ['end'])
+  assert.equal(r.box.restLeft(), null)
+})
+
+test('an added time never heard by the phone is still called near the end', () => {
+  const r = resting(30000)
+  r.box.addRest(15)
+  r.wait(45000)
+  assert.deepEqual(r.buzzes, ['nudge', 'end'])
+})
+
+test('skip goes to the set at once, without a buzz, and only a later tap logs', () => {
+  const r = resting(60000)
+  r.box.skipRest()
+  assert.equal(r.box.restLeft(), null)
+  assert.equal(r.box.log(1), false)
+  assert.equal(cmds(r)[0].a, 0)
+  r.box.onMessage({ ...NEXT, ack: cmds(r)[0].id })
+  r.wait(70000)
+  assert.deepEqual(r.buzzes, [])
+  assert.equal(r.box.log(1), true)
+})
+
+test('a skip is repeated until answered, and a skip during an unanswered add goes to the new rest', () => {
+  const r = resting(60000)
+  r.box.skipRest()
+  r.wait(9000)
+  assert.ok(cmds(r).length >= 2)
+  const s = resting(60000)
+  s.box.addRest(15); s.box.skipRest()
+  assert.equal(s.box.restLeft(), null)
+  s.box.onMessage({ ...rt(75000, { id: 'B' }), ack: cmds(s)[0].id })
+  assert.deepEqual([cmds(s)[1].r, cmds(s)[1].a], ['B', 0])
+  assert.equal(s.box.restLeft(), null)
+})
+
+test('a skip waiting for its answer does not touch the rest of a later set', () => {
+  const r = resting(60000)
+  r.box.addRest(15); r.box.skipRest()
+  r.box.onMessage({ ...rt(90000, { id: 'C' }), s: 'ws|0|bench|3|4' })
+  assert.equal(r.box.restLeft(), 90000)
+  assert.equal(cmds(r).length, 1)
+})
+
+test('nothing is logged while resting, and changed numbers stay', () => {
+  const r = resting(20000)
+  r.time += 2000
+  r.box.step('w', 1)
+  assert.equal(r.box.log(1), false)
+  r.wait(30000)
+  r.box.onMessage(NEXT)
+  assert.equal(r.box.w, 82.5)
+  assert.equal(r.box.log(1), true)
+  assert.equal(r.logs()[0].w, 82.5)
+})
+
+test('a paused rest stands still', () => {
+  const r = resting(30000, { id: 'Ap30', p: 1 })
+  r.wait(50000)
+  assert.equal(r.box.restLeft(), 30000)
+  assert.deepEqual(r.buzzes, [])
+})
+
+test('a paused rest resumes from the watch at once, and the phone follows', () => {
+  const r = resting(30000, { id: 'Ap30', p: 1 })
+  r.box.resumeRest()
+  assert.deepEqual(cmds(r), [{ t: 'rest', k: 'K', id: 'id1', r: 'Ap30', a: 0, x: 1 }])
+  r.wait(5000)
+  assert.equal(r.box.restLeft(), 25000)
+  r.box.onMessage(rt(30000, { id: 'Ap30', p: 1 }))   // the state from before the phone heard it
+  r.wait(1000)
+  assert.equal(r.box.restLeft(), 24000)
+  r.box.onMessage({ ...rt(24000, { id: 'B' }), ack: 'id1' })
+  r.wait(14000)
+  assert.deepEqual(r.buzzes, ['nudge'])
+  r.wait(10000)
+  assert.deepEqual(r.buzzes, ['nudge', 'end'])
+})
+
+test('a resume is repeated until answered, and time added meanwhile goes to the running rest', () => {
+  const r = resting(30000, { id: 'Ap30', p: 1 })
+  r.box.resumeRest()
+  r.box.resumeRest()
+  r.box.addRest(15)
+  assert.equal(r.box.restLeft(), 45000)
+  r.wait(9000)
+  assert.ok(cmds(r).length >= 2)
+  assert.equal(new Set(cmds(r).map(m => JSON.stringify(m))).size, 1)
+  r.box.onMessage({ ...rt(21000, { id: 'B' }), ack: 'id1' })
+  assert.deepEqual(cmds(r).at(-1), { t: 'rest', k: 'K', id: 'id2', r: 'B', a: 15 })
+  assert.equal(r.box.restLeft(), 36000)
+})
+
+test('resume is only for a paused rest, and a skip after it is still a skip', () => {
+  const r = resting(30000)
+  r.box.resumeRest()
+  assert.deepEqual(cmds(r), [])
+  const p = resting(30000, { id: 'Ap30', p: 1 })
+  p.box.resumeRest()
+  p.box.skipRest()
+  assert.equal(p.box.restLeft(), null)
+  p.box.onMessage({ ...rt(30000, { id: 'B' }), ack: 'id1' })
+  assert.deepEqual(cmds(p).at(-1), { t: 'rest', k: 'K', id: 'id2', r: 'B', a: 0 })
+  assert.equal(p.box.restLeft(), null)
+})
+
+test('logging the next set on the phone or ending the workout drops the rest quietly', () => {
+  const r = resting(60000)
+  r.box.onMessage({ t: 'st', a: 0, k: 'K' })
+  assert.equal(r.box.restLeft(), null)
+  assert.equal(r.box.since(), null)
+  assert.deepEqual(r.buzzes, [])
+})
+
+test('the clock rounds up', () => {
+  assert.deepEqual([0, 1, 1000, 59001, 95000].map(clock), ['0:00', '0:01', '0:01', '1:00', '1:35'])
 })

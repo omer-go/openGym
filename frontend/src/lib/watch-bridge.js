@@ -3,7 +3,7 @@
 import { useStore } from '../store/useStore.js'
 import { useUI } from '../store/useUI.js'
 import { MOBILE, isAndroid, onAppActive } from './mobile.js'
-import { checkLog, setKey, tickLog, watchState, writeLog } from './watch-link.js'
+import { checkLog, checkRest, restState, setKey, tickLog, watchState, writeLog } from './watch-link.js'
 
 let pluginP = null
 // In an object: the plugin proxy answers any property, `then` too, and would be awaited forever.
@@ -34,12 +34,14 @@ const unsaved = new Set()   // ticked in this run, but not yet known to be on th
 async function send(extra) {
   if (!enabled || !useStore.getState().ready) return
   const st = watchState(useStore.getState().S)
-  const json = JSON.stringify(st)
+  const rt = st.a ? restState(useUI.getState().timer) : null
+  // The time left is not news: the watch counts down by itself.
+  const json = JSON.stringify([st, rt && { ...rt, l: 0 }])
   if (!extra && json === lastSent) return
+  lastSent = json   // before the wait: a second call in it would send the same again
   const p = await plugin()
   try {
-    await p?.link.send({ json: JSON.stringify({ ...st, ...extra }) })
-    lastSent = json
+    await p?.link.send({ json: JSON.stringify({ ...st, ...(rt ? { rt } : {}), ...extra }) })
   } catch { lastSent = null }
 }
 
@@ -77,9 +79,23 @@ async function onLog(msg) {
   return send({ ack: msg.id })
 }
 
+function onRest(msg) {
+  if (!useStore.getState().ready) return
+  const { timer, stopRest, resumeRest } = useUI.getState()
+  const verdict = checkRest(timer, msg)
+  if (verdict.status === 'ignore') return
+  if (verdict.status === 'ok') {
+    if (verdict.go) resumeRest()
+    if (verdict.add) useUI.getState().addRest(verdict.add)
+    else if (!verdict.go) stopRest()
+  }
+  return send({ ack: msg.id })
+}
+
 function onMessage(msg) {
   if (msg?.t === 'hi') chain = chain.then(() => send({})).catch(() => {})
   else if (msg?.t === 'log') chain = chain.then(() => onLog(msg)).catch(() => {})
+  else if (msg?.t === 'rest') chain = chain.then(() => onRest(msg)).catch(() => {})
 }
 
 /** Runs the link for as long as the app does. Returns its stop. */
@@ -94,11 +110,15 @@ export function startWatchLink() {
     const h = await p.link.addListener('watch', ({ json }) => { try { onMessage(JSON.parse(json)) } catch { /* not ours */ } })
     if (gone) { h.remove(); return }
     offs.push(() => h.remove())
-    offs.push(useStore.subscribe((s, was) => {
-      if (!enabled || (s.S === was.S && s.ready === was.ready)) return
+    const soon = () => {
+      if (!enabled) return
       clearTimeout(timer)
       timer = setTimeout(() => send(), 250)
-    }))
+    }
+    offs.push(useStore.subscribe((s, was) => { if (s.S !== was.S || s.ready !== was.ready) soon() }))
+    // Not on each second of the countdown: only when the rest is another one or ends elsewhere.
+    const rest = tm => JSON.stringify(tm && [tm.endsAt, tm.paused, tm.ready, tm.paused ? tm.left : 0, tm.total])
+    offs.push(useUI.subscribe((s, was) => { if (s.timer !== was.timer && rest(s.timer) !== rest(was.timer)) soon() }))
     // Gadgetbridge forgets who it talks to when it restarts; each send introduces us again.
     onAppActive(() => { if (!gone) send({}) })
     send({})

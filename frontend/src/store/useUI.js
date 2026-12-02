@@ -8,6 +8,7 @@ import { deviceId } from '../lib/push.js'
 import { MOBILE } from '../lib/mobile.js'
 import { armRestAlert, bindNativeRest, disarmRestAlert, holdRestAlert, toneNative } from '../lib/rest-alert.js'
 import { useStore } from './useStore.js'
+import { appInFront } from '../lib/app-front.js'
 import { REST_MAX } from '../lib/duration.js'
 import { accentValue } from '../lib/accent.js'
 import { logElapsed } from '../lib/activities.js'
@@ -114,8 +115,9 @@ const runWork = (set, get) => {
       return
     }
     const left = Math.max(wk.overtime ? -MAX_WORK_OVERTIME_SEC : 0, Math.round((wk.endsAt - Date.now()) / 1000))
-    const seenLive = !document.hidden && pageHiddenAt === null
-    if (!document.hidden) pageHiddenAt = null
+    const shown = !document.hidden && appInFront()
+    const seenLive = shown && pageHiddenAt === null
+    if (shown) pageHiddenAt = null
     if (left === wk.left) return
     const { S: st } = useStore.getState()
     const snd = st.sound, endSound = restSoundOf(st)
@@ -176,8 +178,9 @@ const runRest = (set, get) => {
     const tm = get().timer
     if (!tm || tm.ready || tm.paused) return
     const left = Math.max(0, Math.round((tm.endsAt - Date.now()) / 1000))
-    const seenLive = !document.hidden && pageHiddenAt === null
-    if (!document.hidden) pageHiddenAt = null
+    const shown = !document.hidden && appInFront()
+    const seenLive = shown && pageHiddenAt === null
+    if (shown) pageHiddenAt = null
     if (left === tm.left) return
     const { S: st } = useStore.getState()
     const snd = st.sound, endSound = restSoundOf(st)
@@ -336,11 +339,14 @@ export const useUI = create((set, get) => ({
   addRest(sec) {
     const tm = get().timer
     if (!tm) return
-    if (tm.ready) { if (sec > 0) get().startRest(Math.min(sec, REST_MAX), tm.forIdx, { forSet: tm.forSet }); else get().stopRest(); return }
+    // Counted here, not read from tm.left: a page in the background does not tick, and the watch
+    // can add time to its rest.
+    const now = tm.paused || tm.ready ? tm.left : Math.round((tm.endsAt - Date.now()) / 1000)
+    if (tm.ready || now <= 0) { if (sec > 0) get().startRest(Math.min(sec, REST_MAX), tm.forIdx, { forSet: tm.forSet }); else get().stopRest(); return }
     // +15 s stops where the wheel does (15:00), so the two never disagree about a rest's length.
-    if (sec > 0) sec = Math.min(sec, Math.max(0, REST_MAX - tm.left))
+    if (sec > 0) sec = Math.min(sec, Math.max(0, REST_MAX - now))
     if (!sec) return
-    const left = tm.left + sec
+    const left = now + sec
     // taking off more than is left means "I'm ready now" — same as skipping, and it keeps a
     // negative duration out of both the progress bar and the server-side push schedule
     if (left <= 0) { get().stopRest(); return }
