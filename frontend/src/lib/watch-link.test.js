@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkLog, checkRest, currentSet, restState, setKey, tickLog, watchState, writeLog } from './watch-link.js'
+import { checkLog, checkRest, checkSet, currentSet, restState, setKey, skipWarm, tickLog, undoLog, watchState, writeFix, writeLog } from './watch-link.js'
 
 const row = (x = {}) => ({ w: 60, r: 8, done: false, ...x })
 const entry = (sets, x = {}) => ({ id: 'c_a', target: { mode: 'reps', sets: sets.length, reps: 8, weight: 60, bodyweight: false, inc: 2.5 }, sets, ...x })
@@ -63,7 +63,7 @@ describe('checkLog', () => {
   const reason = (S, x) => checkLog(S, log(S, x)).reason
   it('takes a log for the set it names', () => {
     const S = one()
-    expect(checkLog(S, log(S))).toEqual({ status: 'ok', idx: 0, i: 0, w: 60, r: 8, effort: { f: 'rir', v: 2 } })
+    expect(checkLog(S, log(S))).toEqual({ status: 'ok', t: 'log', idx: 0, i: 0, w: 60, r: 8, effort: { f: 'rir', v: 2 } })
   })
   it('knows a repeat, also after the workout is finished', () => {
     const S = one(); const m = log(S)
@@ -97,6 +97,62 @@ describe('checkLog', () => {
   })
   it('ignores a message without a usable id', () => {
     expect(checkLog(one(), { t: 'log' }).status).toBe('ignore')
+  })
+})
+
+describe('the last set done', () => {
+  it('is the one ticked last, and only one the watch can log', () => {
+    const S = state([entry([row({ done: true, at: 5, r: 6 }), row()]), entry([row({ done: true, at: 9 }), row()], { id: 'c_b' })])
+    expect(watchState(S).f).toMatchObject({ s: 's1|1|c_b|0|2', w: 60, r: 8, p: [2, 2] })
+    S.active.entries[1].sets[0].type = 'dropset'
+    expect(watchState(S).f).toMatchObject({ s: 's1|0|c_a|0|2', r: 6 })
+    S.active.entries[0].sets[0].at = undefined
+    expect(watchState(S).f).toBe(undefined)
+  })
+  it('is there when all is done too', () => {
+    const S = state([entry([row({ done: true, at: 5, rir: 1 })])])
+    expect(watchState(S)).toMatchObject({ a: 2, f: { s: 's1|0|c_a|0|1', e: 1, ek: 'rir' } })
+  })
+})
+
+describe('fix, undo and skip', () => {
+  const done = () => { const S = one(); Object.assign(S.active.entries[0].sets[0], { done: true, at: 5, rir: 2 }); return S }
+  const msg = (S, t, x = {}) => ({ ...log(S), t, ...x })
+  it('fixes a done set only, with values that can be', () => {
+    expect(checkSet(done(), msg(done(), 'fix', { w: 65, r: 6, e: 1 }))).toEqual({ status: 'ok', t: 'fix', idx: 0, i: 0, w: 65, r: 6, effort: { f: 'rir', v: 1 } })
+    expect(checkSet(one(), msg(one(), 'fix')).reason).toBe('undone')
+    expect(checkSet(done(), msg(done(), 'fix', { r: 1.5 })).reason).toBe('bad')
+  })
+  it('changes the fixed set and nothing below it', () => {
+    const S = done()
+    writeFix(S, { idx: 0, i: 0, w: 65, r: 6, effort: { f: 'rir', v: null } })
+    expect(S.active.entries[0].sets.map(s => s.w)).toEqual([65, 60])
+    expect(S.active.entries[0].sets[0]).toMatchObject({ r: 6, done: true, weightOrigin: 'manual' })
+    expect('rir' in S.active.entries[0].sets[0]).toBe(false)
+  })
+  it('unticks a done set and makes it the next one', () => {
+    const S = state([entry([row({ done: true, at: 5, rir: 2 })], { topW: 60 }), entry([row()], { id: 'c_b' })])
+    S.active.cur = 1
+    expect(checkSet(S, msg(S, 'undo'))).toEqual({ status: 'ok', t: 'undo', idx: 0, i: 0 })
+    undoLog(S, 0, 0)
+    expect(S.active.entries[0].sets[0]).toEqual(row())
+    expect(S.active.entries[0].topW).toBe(undefined)
+    expect(watchState(S)).toMatchObject({ a: 1, s: 's1|0|c_a|0|1' })
+    expect(checkSet(S, msg(S, 'undo')).reason).toBe('undone')
+  })
+  it('skips a warm-up not done, and never the last row', () => {
+    const S = state([entry([row({ phase: 'warmup' }), row()])])
+    expect(checkSet(S, msg(S, 'skip'))).toEqual({ status: 'ok', t: 'skip', idx: 0, i: 0 })
+    skipWarm(S, 0, 0)
+    expect(S.active.entries[0].sets).toEqual([row()])
+    expect(checkSet(S, msg(S, 'skip')).reason).toBe('bad')
+    const W = state([entry([row({ phase: 'warmup' })])])
+    expect(checkSet(W, msg(W, 'skip')).reason).toBe('phone')
+    W.active.entries[0].sets[0].done = true
+    expect(checkSet(W, msg(W, 'skip')).reason).toBe('done')
+  })
+  it('ignores what it does not know', () => {
+    expect(checkSet(one(), msg(one(), 'zap')).status).toBe('ignore')
   })
 })
 

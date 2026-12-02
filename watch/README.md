@@ -42,8 +42,10 @@ and `WATCH_SERIAL` (the phone's adb serial):
     watch.py shot out.bmp | install app.zab | act adj   (see below; act needs --dev)
 
 `act` presses a button by its name: `e0`…`e5` the rating, `log` (logs without one), `adj` opens the
-Change screen with `w±`/`r±` and `ok`, `menu` opens the menu with `back` and `norir`, and on the
-rest screen `more` (+15 s), `go` (Resume) and `skip`. A release build ignores it.
+Change screen with `w±`/`r±` and `ok`, `menu` opens the menu with `back`, `norir` and `fix`,
+`skipwu` skips a warm-up, and on the rest screen `more` (+15 s), `go` (Resume) and `skip`. `fix`
+opens Fix (also from the "✓ … · fix" line, `lnfix` on the set screen), with `fw±`/`fr±`,
+`fe0`…`fe5`, `undo` and `fixok`. A release build ignores it.
 
 ## Messages
 
@@ -51,6 +53,9 @@ JSON in UTF-8. Watch to phone:
 
     {"t":"hi"}                              show me what is current
     {"t":"log", k, id, s, w, r, e, ek}      log set s
+    {"t":"fix", k, id, s, w, r, e, ek}      change set s, already done; e null takes the rating away
+    {"t":"undo", k, id, s}                  untick set s
+    {"t":"skip", k, id, s}                  remove warm-up s
     {"t":"rest", k, id, r, a}               add a seconds to rest r, or skip it with a 0
     {"t":"rest", k, id, r, a, x:1}          resume paused rest r, then add a (a 0 is no skip here)
 
@@ -74,14 +79,19 @@ are done. With `a` 1:
 | `g` | the muscle group, for its colour; left out when the exercise has none |
 | `l` | [w, r, rating] of the same set last time, `null` for none; left out for a warm-up |
 
+With `a` 1 or 2 it also carries `f`, the last set done that the watch could have logged (the one
+done most recently): the same fields as above, without `l`. Fix and undo act on it only, and the
+phone checks that the set named by `s` is still done.
+
 With `a` 1 or 2 and a rest running it carries `rt`: `id` names the rest and its end, `l` the
 milliseconds left when it was sent, `T` the whole rest, `p` 1 when paused, `sw` 1 for the pause
 between two sides. The watch counts down and buzzes by itself, 10 seconds before the end and at the
 end. A command for a rest whose `id` is no longer current is answered with `ack` and changes
 nothing, so a repeat never adds time twice. The watch sends one at a time.
 
-It also carries `ack: id` for a saved set or `rej: [id, reason]`: `done` already ticked, `stale`
-the sets changed, `over` another or no workout, `phone` log it there, `bad` values.
+It also carries `ack: id` for a saved change or `rej: [id, reason]`: `done` already ticked,
+`undone` not ticked (fix, undo), `stale` the sets changed, `over` another or no workout, `phone` do
+it there (also a skip of the only set left), `bad` values or a skip of a set that is no warm-up.
 
 ## Rest timer
 
@@ -119,7 +129,8 @@ kept) and the app on the watch again. Then drive the watch with `watch.py act` a
 
 ## When a set counts as saved
 
-Only once the phone says so. The watch writes the set to a file before sending it and sends it
+Fix, undo and skip go the same way as a log, one at a time, and undo also stops a rest that was for
+that set. Only once the phone says so. The watch writes the set to a file before sending it and sends it
 again until it gets `ack` or `rej`. The phone sends `ack` only after its own save reached the disk,
 and remembers the last 50 ids, so a repeat is confirmed and not logged twice.
 

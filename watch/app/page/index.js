@@ -102,7 +102,7 @@ let widgets = []
 let live = {}       // the texts that change without a redraw
 let actions = {}
 let drawn = null
-let view = 'main'   // or 'adj' (weight and reps), 'menu'
+let view = 'main'   // or 'adj' (weight and reps), 'menu', 'fix' (the last set)
 let viewFor = null  // the set a sub-screen was opened for
 let ring = null
 
@@ -169,11 +169,27 @@ function nameBlock(st, y, size) {
   if (m) text('', { y: y + size * 2 + 12, h: 26, text_size: 22, color: m[1] }, m[0])
 }
 
+// What was just saved: the set with "· fix" while it can still be fixed, or what was done.
+function savedText(st, line) {
+  const p = box.note.p
+  if (p.t === 'undo' || p.t === 'skip') return line
+  return '✓ ' + load(st, p.w, p.r) + rk(p.e, p.ek) + (fixesSaved() ? ' · fix' : '')
+}
+const fixesSaved = () => {
+  const n = box.note
+  return !!(n && n.t === 'saved' && (n.p.t || 'log') !== 'undo' && n.p.t !== 'skip' && box.canFix() && box.st.f.s === n.p.s)
+}
+function openFix() {
+  if (!box.openFix()) return
+  view = 'fix'
+  viewFor = box.st.f.s
+}
+
 // The line under the tiles: what went wrong, or the set just saved, or last time.
 function lineOf(st, kind, line) {
   if (kind && kind !== 'ok') return line
   const n = box.note
-  if (n && n.t === 'saved' && box.since() === null) return '✓ ' + load(st, n.p.w, n.p.r) + rk(n.p.e, n.p.ek)
+  if (n && n.t === 'saved' && box.since() === null) return savedText(st, line)
   if (st.wu) return ''
   const l = st.l
   return l ? 'Last ' + load(st, l[0], l[1]) + rk(l[2], st.ek) : 'First time'
@@ -217,7 +233,10 @@ function buildSet(st, kind, line) {
     tile('w', 50, 142, num(box.w), weightUnit(st))
     tile('r', 198, 142, String(box.r), repsUnit(st))
   }
-  text('ln', { x: 24, y: 252, w: 342, h: 40, color: STATUS[kind] }, lineOf(st, kind, line))
+  actions.lnfix = () => { if (fixesSaved() && box.since() === null) openFix() }
+  if (st.wu && !(kind && kind !== 'ok')) {
+    button('skipwu', { x: 95, y: 252, w: 200, h: 40, radius: 20, text: 'Skip warm-up', text_size: 24, color: ORANGE }, () => box.skipWarm())
+  } else text('ln', { x: 24, y: 252, w: 342, h: 40, color: STATUS[kind] }, lineOf(st, kind, line), 'lnfix')
   actions.log = () => box.log(null)
   const marks = ratings(st.ek)
   if (!marks.length) {
@@ -293,8 +312,9 @@ function buildRest(st, kind, line) {
   buildRing()
   const n = box.note
   const top = r.p ? 'Paused' : r.sw ? 'Switch sides' : kind && kind !== 'ok' ? line
-    : n && n.t === 'saved' ? '✓ ' + load(st, n.p.w, n.p.r) + rk(n.p.e, n.p.ek) : ''
-  text('', { x: 40, y: 34, w: 310, h: 36, color: kind && kind !== 'ok' ? STATUS[kind] : r.p || r.sw ? ORANGE : GRAY }, top)
+    : n && n.t === 'saved' ? savedText(st, line) : ''
+  actions.fix = () => { if (fixesSaved()) openFix() }
+  text('', { x: 40, y: 34, w: 310, h: 36, color: kind && kind !== 'ok' ? STATUS[kind] : r.p || r.sw ? ORANGE : GRAY }, top, 'fix')
   text('left', { y: 70, h: 92, text_size: 84 }, clock(box.restLeft()))
   if (st.a === 1) nextCard(st)
   if (r.p) button('go', { x: 71, y: 344, w: 120, h: 60, text: 'Resume', text_size: 26 }, () => box.resumeRest())
@@ -331,10 +351,41 @@ function buildAdj(st) {
 }
 
 function buildMenu(st) {
-  button('back', { x: 40, y: 60, w: 310, h: 66, text: '‹ Back' }, () => { view = 'main' })
-  if (ratings(st.ek).length && box.restLeft() === null) {
-    button('norir', { x: 40, y: 134, w: 310, h: 66, text: 'Log without ' + st.ek.toUpperCase() }, () => { view = 'main'; box.log(null) })
+  let y = 60
+  const item = (name, label, run) => { button(name, { x: 40, y: y, w: 310, h: 66, text: label }, run); y += 74 }
+  item('back', '‹ Back', () => { view = 'main' })
+  if (st.a === 1 && !st.no && ratings(st.ek).length && box.restLeft() === null) {
+    item('norir', 'Log without ' + st.ek.toUpperCase(), () => { view = 'main'; box.log(null) })
   }
+  if (box.canFix()) item('fix', 'Fix last set', openFix)
+}
+
+// Fix: the last set done, its numbers and rating, then Undo or OK.
+function fixRow(f, y, value, unit) {
+  button('f' + f + '-', { x: 30, y: y, w: 92, h: 66, text: '−', text_size: 44 }, () => box.fixStep(f, -1))
+  button('f' + f + '+', { x: 268, y: y, w: 92, h: 66, text: '+', text_size: 44 }, () => box.fixStep(f, 1))
+  text('f' + f, { x: 124, y: y - 2, w: 142, h: 42, text_size: sizeFor(value, 34) }, value)
+  text('f' + f + 'u', { x: 124, y: y + 40, w: 142, h: 26, text_size: 20, color: GRAY }, unit)
+}
+const fixWeightOnly = x => x.bw && !box.st.f.w
+
+function buildFix() {
+  const x = box.fx
+  const m = muscle(x)
+  const label = (x.x.length > 22 ? x.x.slice(0, 21) + '…' : x.x) + ' · ' + pos(x)
+  if (m) rect({ x: 30, y: 31, w: 14, h: 14, radius: 7 }, m[1])
+  text('', { x: m ? 50 : 30, y: 18, w: m ? 310 : 330, h: 40, text_size: 22, align_h: m ? align.LEFT : align.CENTER_H, text_style: text_style.ELLIPSIS }, label)
+  if (!fixWeightOnly(x)) fixRow('w', 64, num(x.w), x.bw ? x.u + ' added' : x.u)
+  fixRow('r', fixWeightOnly(x) ? 100 : 136, String(x.r), x.side ? 'reps, both sides' : 'reps')
+  ratings(x.ek).forEach(([lbl, v], n) => {
+    const bx = 38 + (n % 3) * 107, by = 210 + Math.floor(n / 3) * 62, c = RATING[n], on = x.e === v
+    button('fe' + n, {
+      x: bx, y: by, w: 100, h: 56, radius: 20, text: lbl, text_size: 32,
+      color: on ? INK : c, normal_color: on ? c : 0x202022, press_color: c
+    }, () => box.fixRate(v))
+  })
+  button('undo', { x: 40, y: 338, w: 150, h: 70, radius: 35, text: 'Undo', text_size: 30 }, () => { box.undo(); view = 'main' })
+  button('fixok', { x: 200, y: 338, w: 150, h: 70, radius: 35, text: 'OK', text_size: 32, color: INK, normal_color: LIME, press_color: 0x7fb31f }, () => { box.sendFix(); view = 'main' })
 }
 
 function build(st, kind, line) {
@@ -342,26 +393,33 @@ function build(st, kind, line) {
   if (!st) return message('openGym', 'Waiting for the phone')
   if (st.a === 0) return message('No workout', 'Start one in openGym on the phone')
   if (st.a === 1 && view === 'adj' && !st.no) return buildAdj(st)
-  if (st.a === 1 && view === 'menu') return buildMenu(st)
+  if (view === 'fix' && box.fx) return buildFix()
+  if (view === 'menu') return buildMenu(st)
   if (box.restLeft() !== null) return buildRest(st, kind, line)
-  if (st.a === 2) return message('All sets done', 'Finish the workout on the phone')
+  if (st.a === 2) {
+    message('All sets done', 'Finish the workout on the phone')
+    if (box.canFix()) button('fix', { x: 60, y: 340, w: 270, h: 66, radius: 33, text: 'Fix last set' }, openFix)
+    return
+  }
   buildSet(st, kind, line)
 }
 
 // What the buttons and fixed texts depend on. The values and some lines change in place.
-const shape = (st, more) => JSON.stringify([st && [st.a, st.s, st.x, st.n, st.p, st.no, st.ek, st.e, st.u, st.bw, st.side, st.wu, st.g, st.l], more])
+const shape = (st, more) => JSON.stringify([st && [st.a, st.s, st.x, st.n, st.p, st.no, st.ek, st.e, st.u, st.bw, st.side, st.wu, st.g, st.l, st.f && st.f.s], more])
 
 function draw() {
   const st = box.st
   // A sub-screen belongs to its set: when the phone moves on, so does the watch.
-  const s = st && st.a === 1 ? st.s : null
-  if (view !== 'main' && s !== viewFor) view = 'main'
-  viewFor = s
+  // Fix belongs to the last set, the menu to the workout.
+  const base = st ? (st.a === 1 ? st.s : st.a) : null
+  const s = view === 'fix' ? (st && st.f ? st.f.s : null) : base
+  if (view !== 'main' && (s !== viewFor || (view === 'fix' && !box.fx))) view = 'main'
+  viewFor = view === 'fix' ? s : base
   const [line, kind] = statusOf(box)
   const left = box.restLeft()
   const r = left === null ? null : box.restInfo()
   const saved = box.note && box.note.t === 'saved' ? box.note.p.id : null
-  const now = shape(st, [view, kind, saved, box.quiet, !!r, r && r.p, r && r.sw, st && weightOnly(st)])
+  const now = shape(st, [view, kind, saved, box.quiet, !!r, r && r.p, r && r.sw, st && weightOnly(st), box.fx && box.fx.e, box.canFix()])
   if (now !== drawn) {
     drawn = now
     widgets.forEach(w => deleteWidget(w))
@@ -369,6 +427,10 @@ function draw() {
     live = {}
     actions = {}
     build(st, kind, line)
+  }
+  if (view === 'fix' && box.fx) {
+    set('fw', num(box.fx.w))
+    set('fr', String(box.fx.r))
   }
   if (st && st.a === 1 && !st.no) {
     set('w', num(box.w))

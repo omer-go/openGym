@@ -14,10 +14,16 @@ const NEAR_MS = 3000       // the phone's end can come this much before ours
 const round = v => Math.round(v * 100) / 100
 const num = v => typeof v === 'number' && isFinite(v)
 
+// What a pending change is: log a set, fix the last one, undo it, skip a warm-up.
+const KINDS = ['log', 'fix', 'undo', 'skip']
+const hasValues = t => t === 'log' || t === 'fix'
+const kindOf = p => p.t || 'log'
+
 const readPending = text => {
   try {
     const p = JSON.parse(text)
-    return p && typeof p.id === 'string' && typeof p.s === 'string' && num(p.w) && num(p.r) ? p : null
+    if (!p || typeof p.id !== 'string' || typeof p.s !== 'string' || KINDS.indexOf(kindOf(p)) < 0) return null
+    return !hasValues(kindOf(p)) || (num(p.w) && num(p.r)) ? p : null
   } catch (e) { return null }
 }
 
@@ -29,7 +35,8 @@ export function createOutbox(io, saved) {
     r: 0,
     pending: readPending(saved),
     note: null,      // { t: 'saved' | 'rej' | 'full', reason, p }
-    quiet: false
+    quiet: false,
+    fx: null         // the last set as Fix shows it, with the values being changed
   }
   let k = null
   let rest = null    // { id, end, left when paused, T, p, sw, nudged, over }
@@ -52,7 +59,8 @@ export function createOutbox(io, saved) {
   }
   const sendPending = () => {
     const p = box.pending
-    return ask({ t: 'log', k: k, id: p.id, s: p.s, w: p.w, r: p.r, e: p.e, ek: p.ek })
+    const t = kindOf(p)
+    return ask(hasValues(t) ? { t: t, k: k, id: p.id, s: p.s, w: p.w, r: p.r, e: p.e, ek: p.ek } : { t: t, k: k, id: p.id, s: p.s })
   }
 
   const added = () => ((out ? out.a : 0) + more) * 1000
@@ -204,6 +212,8 @@ export function createOutbox(io, saved) {
     }
     take(msg)
     takeRest(msg)
+    // An undo stops the rest for that set: no time over it to show.
+    if (p && kindOf(p) === 'undo' && !(box.note && box.note.t === 'rej' && box.note.p === p)) since = 0
     // A new secret means what was sent before was thrown away.
     if (box.pending && newKey) sendPending()
   }
@@ -218,19 +228,72 @@ export function createOutbox(io, saved) {
     else box.r = Math.min(999, Math.max(0, box.r + dir * (st.rs || 1)))
   }
 
-  /** Logs the set on the screen. e: the rating, or null to log without one. */
-  box.log = e => {
-    if (!box.canLog()) return false
-    const st = box.st
-    const p = { id: io.id(), s: st.s, w: box.w, r: box.r, e: e == null ? null : e, ek: st.ek, x: st.x, n: st.n }
+  // Kept in the file first, then sent until the phone answers.
+  function queue(p) {
+    p.id = io.id()
     if (!io.save(JSON.stringify(p))) { box.note = { t: 'full' }; return false }
     box.pending = p
     box.note = null
-    since = 0
     tries = 0
     waiting = 0
     sendPending()
     return true
+  }
+
+  /** Logs the set on the screen. e: the rating, or null to log without one. */
+  box.log = e => {
+    if (!box.canLog()) return false
+    const st = box.st
+    if (!queue({ t: 'log', s: st.s, w: box.w, r: box.r, e: e == null ? null : e, ek: st.ek, x: st.x, n: st.n })) return false
+    since = 0
+    return true
+  }
+
+  /** Skips the warm-up on the screen. */
+  box.skipWarm = () => {
+    if (!box.canLog() || !box.st.wu) return false
+    return queue({ t: 'skip', s: box.st.s, x: box.st.x, n: box.st.n })
+  }
+
+  /** Whether there is a last set to fix, and nothing else on its way. */
+  box.canFix = () => !!box.st && !!box.st.f && box.st.a !== 0 && !box.pending
+
+  /** Opens Fix with the last set's values. */
+  box.openFix = () => {
+    if (!box.canFix()) return false
+    const f = box.st.f
+    box.fx = {}
+    for (const key in f) box.fx[key] = f[key]
+    return true
+  }
+  box.fixStep = (f, dir) => {
+    const x = box.fx
+    if (!x) return
+    if (f === 'w') x.w = Math.min(2000, Math.max(0, round(x.w + dir * (x.ws || 1))))
+    else x.r = Math.min(999, Math.max(0, x.r + dir * (x.rs || 1)))
+  }
+  /** A rating tap in Fix: picks it, or takes it away when it was picked. */
+  box.fixRate = v => { if (box.fx) box.fx.e = box.fx.e === v ? null : v }
+
+  // Fix and undo act on the set Fix was opened for, and only while it is still the last one.
+  const fixable = () => box.fx && box.canFix() && box.st.f.s === box.fx.s
+
+  /** Sends what Fix changed. Nothing changed: nothing to send. */
+  box.sendFix = () => {
+    const x = box.fx
+    if (!fixable()) return false
+    const f = box.st.f
+    box.fx = null
+    if (x.w === f.w && x.r === f.r && x.e === f.e) return true
+    return queue({ t: 'fix', s: x.s, w: x.w, r: x.r, e: x.e, ek: x.ek, x: x.x, n: x.n })
+  }
+
+  /** Unticks the last set on the phone. */
+  box.undo = () => {
+    const x = box.fx
+    if (!fixable()) return false
+    box.fx = null
+    return queue({ t: 'undo', s: x.s, x: x.x, n: x.n })
   }
 
   /** Every second or so while the app is on. */
@@ -260,20 +323,23 @@ export const REASONS = {
   stale: 'Set changed on the phone',
   over: 'That workout is over',
   phone: 'Log this set on the phone',
-  bad: 'The phone refused the values'
+  bad: 'The phone refused the values',
+  undone: 'Not ticked on the phone'
 }
 
 const short = p => p.w ? p.w + ' × ' + p.r : p.r + ' reps'
+const DOING = { log: p => 'Saving ' + short(p) + '…', fix: p => 'Fixing ' + short(p) + '…', undo: () => 'Undoing…', skip: () => 'Skipping…' }
+const DONE = { log: p => 'Saved ' + short(p), fix: p => 'Fixed ' + short(p), undo: () => 'Undone', skip: () => 'Warm-up skipped' }
 
 /** The line at the bottom: [text, kind]. */
 export function statusOf(box) {
   if (box.pending) {
-    return box.quiet ? ['Set kept. Open openGym', 'warn'] : ['Saving ' + short(box.pending) + '…', 'wait']
+    return box.quiet ? [(kindOf(box.pending) === 'log' ? 'Set' : 'Change') + ' kept. Open openGym', 'warn'] : [DOING[kindOf(box.pending)](box.pending), 'wait']
   }
   if (box.note && box.note.t === 'full') return ['Not logged: watch storage failed', 'bad']
   if (box.note && box.note.t === 'rej') return [REASONS[box.note.reason] || 'Not saved', 'bad']
   if (box.quiet) return ['No answer. Open openGym', 'warn']
-  if (box.note && box.note.t === 'saved') return ['Saved ' + short(box.note.p), 'ok']
+  if (box.note && box.note.t === 'saved') return [DONE[kindOf(box.note.p)](box.note.p), 'ok']
   return ['', '']
 }
 

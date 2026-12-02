@@ -349,3 +349,77 @@ test('logging the next set on the phone or ending the workout drops the rest qui
 test('the clock rounds up', () => {
   assert.deepEqual([0, 1, 1000, 59001, 95000].map(clock), ['0:00', '0:01', '0:01', '1:00', '1:35'])
 })
+
+const F = { s: 'ws|0|bench|0|4', x: 'Bench', n: [1, 4], p: [1, 5], w: 80, ws: 2.5, r: 8, rs: 1, ek: 'rir', e: 2, u: 'kg' }
+const WITH_F = { ...ST, f: F }
+
+test('fix sends the changed values of the last set, and only once the phone says so is it fixed', () => {
+  const r = rig(); r.box.onMessage(WITH_F)
+  assert.equal(r.box.openFix(), true)
+  r.box.fixStep('w', -1); r.box.fixStep('r', 1); r.box.fixRate(2)   // a second tap on the rating takes it away
+  assert.equal(r.box.sendFix(), true)
+  assert.equal(r.box.fx, null)
+  assert.deepEqual(r.sent.at(-1), { t: 'fix', k: 'K', id: 'id1', s: F.s, w: 77.5, r: 9, e: null, ek: 'rir' })
+  assert.equal(JSON.parse(r.file).t, 'fix')
+  assert.deepEqual(statusOf(r.box), ['Fixing 77.5 × 9…', 'wait'])
+  assert.equal(r.box.canLog(), false)
+  r.box.onMessage({ ...WITH_F, ack: 'id1' })
+  assert.deepEqual(statusOf(r.box), ['Fixed 77.5 × 9', 'ok'])
+})
+
+test('a fix that changes nothing sends nothing', () => {
+  const r = rig(); r.box.onMessage(WITH_F)
+  r.box.openFix(); r.box.fixStep('w', 1); r.box.fixStep('w', -1)
+  assert.equal(r.box.sendFix(), true)
+  assert.equal(r.sent.filter(m => m.t === 'fix').length, 0)
+  assert.equal(r.box.pending, null)
+})
+
+test('undo sends only the set, and a refusal says why', () => {
+  const r = rig(); r.box.onMessage(WITH_F)
+  r.box.openFix()
+  assert.equal(r.box.undo(), true)
+  assert.deepEqual(r.sent.at(-1), { t: 'undo', k: 'K', id: 'id1', s: F.s })
+  assert.deepEqual(statusOf(r.box), ['Undoing…', 'wait'])
+  r.box.onMessage({ ...ST, rej: ['id1', 'undone'] })
+  assert.equal(r.box.pending, null)
+  assert.equal(statusOf(r.box)[0], 'Not ticked on the phone')
+})
+
+test('fix and undo are for the set Fix was opened for, and need one', () => {
+  const r = rig(); r.box.onMessage(ST)
+  assert.equal(r.box.canFix(), false)
+  assert.equal(r.box.openFix(), false)
+  r.box.onMessage(WITH_F); r.box.openFix()
+  r.box.onMessage({ ...WITH_F, f: { ...F, s: 'ws|0|bench|1|4' } })   // another set was ticked meanwhile
+  assert.equal(r.box.sendFix(), false)
+  assert.equal(r.box.undo(), false)
+  r.box.onMessage({ ...WITH_F, a: 2 }); r.box.openFix()               // after the last set
+  assert.equal(r.box.undo(), true)
+})
+
+test('a kept undo survives the app being closed and is sent again unchanged', () => {
+  const r = rig(); r.box.onMessage(WITH_F); r.box.openFix(); r.box.undo()
+  const r2 = rig(r.file); r2.box.onMessage(WITH_F); r2.wait(5000)
+  assert.ok(r2.sent.some(m => m.t === 'undo' && m.id === 'id1' && m.s === F.s && !('w' in m)))
+})
+
+test('skip is only for a warm-up the watch can log', () => {
+  const r = ready()
+  assert.equal(r.box.skipWarm(), false)
+  r.box.onMessage({ ...ST, wu: 1 }); r.time += 1000
+  assert.equal(r.box.skipWarm(), true)
+  assert.deepEqual(r.sent.at(-1), { t: 'skip', k: 'K', id: 'id1', s: ST.s })
+  assert.deepEqual(statusOf(r.box), ['Skipping…', 'wait'])
+  r.box.onMessage({ ...NEXT, ack: 'id1' })
+  assert.deepEqual(statusOf(r.box), ['Warm-up skipped', 'ok'])
+})
+
+test('an undo that stops the rest shows no time over it', () => {
+  const r = rig(); r.box.onMessage({ ...WITH_F, rt: { id: 'R1', l: 60000, T: 90000 } })
+  r.box.openFix(); r.box.undo()
+  r.box.onMessage({ ...ST, s: F.s, ack: 'id1' })
+  r.wait(3000)
+  assert.equal(r.box.restLeft(), null)
+  assert.equal(r.box.since(), null)
+})

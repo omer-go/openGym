@@ -3,7 +3,7 @@
 import { useStore } from '../store/useStore.js'
 import { useUI } from '../store/useUI.js'
 import { MOBILE, isAndroid, onAppActive } from './mobile.js'
-import { checkLog, checkRest, restState, setKey, tickLog, watchState, writeLog } from './watch-link.js'
+import { checkRest, checkSet, restState, setKey, skipWarm, tickLog, undoLog, watchState, writeFix, writeLog } from './watch-link.js'
 
 let pluginP = null
 // In an object: the plugin proxy answers any property, `then` too, and would be awaited forever.
@@ -45,7 +45,7 @@ async function send(extra) {
   } catch { lastSent = null }
 }
 
-function apply({ idx, i, ...values }) {
+function tick({ idx, i, ...values }) {
   const key = setKey(useStore.getState().S.active, idx, i)
   useStore.getState().update(s => writeLog(s, { idx, i, ...values }), true)
   const A = useStore.getState().S.active
@@ -58,18 +58,52 @@ function apply({ idx, i, ...values }) {
   if (after?.rest) useUI.getState().startRest(after.rest.sec, idx, { forSet: i })
 }
 
-async function onLog(msg) {
+// Each change, and whether it is there afterwards: the save can join in another copy's changes.
+const doneAt = (A, idx, i, s) => !!A && setKey(A, idx, i) === s && A.entries[idx].sets[i].done
+const kinds = {
+  log: { apply: tick, landed: (A, v, s) => doneAt(A, v.idx, v.i, s) },
+  fix: {
+    apply: v => useStore.getState().update(s => writeFix(s, v), true),
+    landed: (A, v, s) => doneAt(A, v.idx, v.i, s)
+  },
+  undo: {
+    apply: ({ idx, i }) => {
+      useStore.getState().update(s => undoLog(s, idx, i), true)
+      // The rest this set started goes with its tick.
+      const { timer, stopRest } = useUI.getState()
+      if (timer && timer.forIdx === idx && timer.forSet === i) stopRest()
+    },
+    landed: (A, v, s) => !!A && setKey(A, v.idx, v.i) === s && !A.entries[v.idx].sets[v.i].done
+  },
+  skip: {
+    apply: ({ idx, i }) => {
+      const before = useStore.getState().S.active.entries[idx]
+      useStore.getState().update(s => skipWarm(s, idx, i), true)
+      // A rest named by a row below it moves up with that row, as removing it on the phone does.
+      const tm = useUI.getState().timer
+      if (tm && tm.forIdx === idx && tm.forSet != null && tm.forSet > i) {
+        useUI.setState?.({ timer: { ...tm, forSet: tm.forSet - 1 } })
+      }
+      return before
+    },
+    landed: (A, v, s, before) => {
+      const e = A?.entries[v.idx]
+      return !!e && e.id === s.split('|')[2] && e.sets.length === before.sets.length - 1
+    }
+  }
+}
+
+async function onSet(msg) {
   if (!useStore.getState().ready) return   // the watch asks again
-  const verdict = unsaved.has(msg.id) ? { status: 'again' } : checkLog(useStore.getState().S, msg, readHandled())
+  const verdict = unsaved.has(msg.id) ? { status: 'again' } : checkSet(useStore.getState().S, msg, readHandled())
   if (verdict.status === 'ignore') return
   if (verdict.status === 'dup') return send({ ack: msg.id })
   if (verdict.status === 'reject') return send({ rej: [msg.id, verdict.reason] })
   if (verdict.status === 'ok') {
-    apply(verdict)
-    const A = useStore.getState().S.active
-    if (!A || setKey(A, verdict.idx, verdict.i) !== msg.s || !A.entries[verdict.idx].sets[verdict.i].done) {
-      return send({ rej: [msg.id, 'stale'] })
-    }
+    const { t, status, ...v } = verdict
+    const kind = kinds[t]
+    const before = kind.apply(v)
+    if (!kind.landed(useStore.getState().S.active, v, msg.s, before)) return send({ rej: [msg.id, 'stale'] })
     unsaved.add(msg.id)
   }
   // Confirmed only once it is really on the disk. Until then the watch keeps it and asks again.
@@ -94,7 +128,7 @@ function onRest(msg) {
 
 function onMessage(msg) {
   if (msg?.t === 'hi') chain = chain.then(() => send({})).catch(() => {})
-  else if (msg?.t === 'log') chain = chain.then(() => onLog(msg)).catch(() => {})
+  else if (['log', 'fix', 'undo', 'skip'].includes(msg?.t)) chain = chain.then(() => onSet(msg)).catch(() => {})
   else if (msg?.t === 'rest') chain = chain.then(() => onRest(msg)).catch(() => {})
 }
 

@@ -102,6 +102,36 @@ describe('watch bridge', () => {
     expect(t.sent).toMatchObject([{ t: 'st', a: 1, w: 60, r: 8 }])
   })
 
+  describe('fix, undo and skip', () => {
+    const rows = () => t.S.active.entries[0].sets
+    it('fixes the set just logged, once, and leaves the rows below alone', async () => {
+      await tell(log())
+      const fix = { ...log(), t: 'fix', id: 'f-1', s: 's1|0|c_a|0|2', w: 65, r: 6, e: 1 }
+      await tell(fix)
+      await tell(fix)
+      expect(rows()[0]).toMatchObject({ w: 65, r: 6, rir: 1, done: true })
+      expect(rows()[1].w).toBe(62.5)
+      expect(answers().map(a => a.ack)).toEqual(['a-1', 'f-1', 'f-1'])
+    })
+    it('unticks it and stops the rest it started', async () => {
+      await tell(log())
+      t.timer = { left: 60, total: 90, endsAt: Date.now() + 60000, forIdx: 0, forSet: 0 }
+      await tell({ t: 'undo', id: 'u-1', s: 's1|0|c_a|0|2' })
+      expect(doneCount()).toBe(0)
+      expect(t.skipped).toBe(1)
+      expect(answers().at(-1)).toMatchObject({ ack: 'u-1', a: 1, s: 's1|0|c_a|0|2' })
+      await tell({ t: 'undo', id: 'u-2', s: 's1|0|c_a|0|2' })
+      expect(answers().at(-1)).toMatchObject({ rej: ['u-2', 'undone'] })
+    })
+    it('skips a warm-up', async () => {
+      rows().unshift({ w: 20, r: 10, done: false, phase: 'warmup' })
+      await tell({ t: 'skip', id: 's-1', s: 's1|0|c_a|0|3' })
+      await tell({ t: 'skip', id: 's-1', s: 's1|0|c_a|0|3' })
+      expect(rows().length).toBe(2)
+      expect(answers().map(a => a.ack)).toEqual(['s-1', 's-1'])
+    })
+  })
+
   describe('rest', () => {
     const start = () => { t.timer = { left: 60, total: 90, endsAt: Date.now() + 60000 } }
     const later = () => new Promise(r => setTimeout(r, 320))
