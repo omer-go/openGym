@@ -1,5 +1,5 @@
 import * as ble from '@zos/ble'
-import { createWidget, deleteWidget, widget, prop, align, text_style, setStatusBarVisible } from '@zos/ui'
+import { createWidget, deleteWidget, widget, prop, event, align, text_style, setStatusBarVisible } from '@zos/ui'
 import { writeFileSync, readFileSync, rmSync } from '@zos/fs'
 import * as display from '@zos/display'
 import { Vibrator, VIBRATOR_SCENE_SHORT_STRONG, VIBRATOR_SCENE_DURATION_LONG } from '@zos/sensor'
@@ -9,7 +9,6 @@ import { TYPE_OPEN, TYPE_CLOSE, TYPE_MESSAGE, PHONE_PORT, openFrame, closeFrame,
 import { DEV } from '../lib/dev'
 
 const FILE = 'pending.json'
-const COLORS = { ok: 0x4cd964, warn: 0xffcc00, bad: 0xff6b60, wait: 0xb0b0b0, '': 0xb0b0b0 }
 
 let box = null
 let sidePort = 0
@@ -86,31 +85,60 @@ function keepOn() {
 }
 
 // --- the screen ---------------------------------------------------------------------------------
+// The layout of the mock (390×450): the set screen with the muscle's colour as a frame, the rest
+// screen with a ring that empties, the Change screen for weight and reps, and a menu.
+
+const W = 0xffffff, GRAY = 0xa1a1a6, DARK = 0x1c1c1e, LIME = 0xa3e635, INK = 0x0c0e12, ORANGE = 0xff9f0a
+const MUSCLE = {
+  chest: ['Chest', 0xff453a], back: ['Back', 0x0a84ff], shoulders: ['Shoulders', 0xff9f0a],
+  biceps: ['Biceps', 0xbf5af2], triceps: ['Triceps', 0xf472b6], forearms: ['Forearms', 0x98a2b3],
+  abs: ['Abs', 0xffd60a], quads: ['Quads', 0x30d158], hamstrings: ['Hamstrings', 0x40c8e0],
+  glutes: ['Glutes & hips', 0x5e5ce6], calves: ['Calves', 0xac8e68]
+}
+const RATING = [0xc9a2ff, 0xff7a70, 0xffab4a, 0xffe04a, 0x5fdc7c, 0x7fd4ff]
+const STATUS = { ok: GRAY, warn: ORANGE, bad: 0xff6b60, wait: GRAY, '': GRAY }
 
 let widgets = []
 let live = {}       // the texts that change without a redraw
 let actions = {}
 let drawn = null
+let view = 'main'   // or 'adj' (weight and reps), 'menu'
+let viewFor = null  // the set a sub-screen was opened for
+let ring = null
 
 function press(name) {
   if (actions[name]) { actions[name](); draw() }
 }
 
-function text(name, o, t) {
-  const w = createWidget(widget.TEXT, Object.assign({
-    x: 20, w: 350, color: 0xffffff, text_size: 24, align_h: align.CENTER_H, align_v: align.CENTER_V,
+function add(type, o) {
+  const w = createWidget(type, o)
+  widgets.push(w)
+  return w
+}
+
+// A tap on a text that lies over a button: the text may take the touch, so it does the same.
+function tappable(w, name) {
+  if (name) try { w.addEventListener(event.CLICK_UP, () => press(name)) } catch (e) { /* the button still works around it */ }
+  return w
+}
+
+function text(name, o, t, tap) {
+  const w = add(widget.TEXT, Object.assign({
+    x: 20, w: 350, color: W, text_size: 24, align_h: align.CENTER_H, align_v: align.CENTER_V,
     text_style: text_style.NONE, text: t || ''
   }, o))
-  widgets.push(w)
-  if (name) live[name] = { w: w, t: t }
+  if (name) live[name] = { w: w, t: t || '' }
+  return tappable(w, tap)
 }
 
 function button(name, o, run) {
   actions[name] = run
-  widgets.push(createWidget(widget.BUTTON, Object.assign({
-    radius: 16, text_size: 28, color: 0xffffff, normal_color: 0x2c2c2e, press_color: 0x5a5a5e, click_func: () => press(name)
-  }, o)))
+  return add(widget.BUTTON, Object.assign({
+    radius: 24, text_size: 28, color: W, normal_color: DARK, press_color: 0x3a3a3c, click_func: () => press(name)
+  }, o))
 }
+
+const rect = (o, c) => add(widget.FILL_RECT, Object.assign({ radius: 0, color: c }, o))
 
 function set(name, t) {
   const l = live[name]
@@ -119,93 +147,244 @@ function set(name, t) {
   l.w.setProperty(prop.TEXT, t)
 }
 
-const weightText = st => {
-  const kg = box.w + ' ' + st.u
-  return st.bw ? (box.w ? 'BW + ' + kg : 'Bodyweight') : kg
-}
-const repsText = st => box.r + (box.r === 1 ? ' rep' : ' reps') + (st.side ? ', both sides' : '')
+const num = v => String(Math.round(v * 100) / 100)
+const sizeFor = (t, big) => t.length <= 4 ? big : Math.round(big * 4 / t.length)
+const muscle = st => MUSCLE[st.g] || null
+const rk = (v, ek) => v == null ? '' : ' @' + (ek === 'rir' ? (v === 0.5 ? '½' : v >= 4 ? '4+' : v) : v)
+const load = (st, w, r) => (w || !st.bw ? num(w) + ' × ' : '') + r + (!w && st.bw ? ' reps' : '')
+const pos = st => (st.wu ? 'Warm-up ' : 'Set ') + st.n[0] + '/' + st.n[1]
+const weightOnly = st => st.bw && !box.w
+const repsUnit = st => st.side ? 'reps, both sides' : weightOnly(st) ? 'reps, bodyweight' : 'reps'
+const weightUnit = st => st.bw ? st.u + ' added' : st.u
 
 function message(title, sub) {
   text('', { y: 130, h: 90, text_size: 34, text_style: text_style.WRAP }, title)
-  text('', { y: 225, h: 100, text_size: 24, color: 0xb0b0b0, text_style: text_style.WRAP }, sub)
+  text('', { y: 225, h: 100, text_size: 24, color: GRAY, text_style: text_style.WRAP }, sub)
 }
 
-function build(st) {
-  if (!st) return message('openGym', 'Waiting for the phone')
-  if (st.a === 0) return message('No workout', 'Start one in openGym on the phone')
-  if (box.restLeft() !== null) return buildRest(st)
-  if (st.a === 2) return message('All sets done', 'Finish the workout on the phone')
-  text('top', { y: 24, h: 34, text_size: 22, color: 0xb0b0b0 }, topText(st))
-  text('', { y: 58, h: 66, text_size: 26, text_style: text_style.WRAP }, st.x)
+// The name in up to two lines and the muscle group under it, in its colour.
+function nameBlock(st, y, size) {
+  text('', { x: 24, y: y, w: 342, h: size * 2 + 10, text_size: size, text_style: text_style.WRAP }, st.x)
+  const m = muscle(st)
+  if (m) text('', { y: y + size * 2 + 12, h: 26, text_size: 22, color: m[1] }, m[0])
+}
+
+// The line under the tiles: what went wrong, or the set just saved, or last time.
+function lineOf(st, kind, line) {
+  if (kind && kind !== 'ok') return line
+  const n = box.note
+  if (n && n.t === 'saved' && box.since() === null) return '✓ ' + load(st, n.p.w, n.p.r) + rk(n.p.e, n.p.ek)
+  if (st.wu) return ''
+  const l = st.l
+  return l ? 'Last ' + load(st, l[0], l[1]) + rk(l[2], st.ek) : 'First time'
+}
+
+function header(st) {
+  const y = 14
+  if (box.quiet) rect({ x: 36, y: y + 15, w: 14, h: 14, radius: 7 }, ORANGE)
+  text('', { x: 54, y: y, w: 70, h: 44, color: GRAY, align_h: align.LEFT }, st.p[0] + '/' + st.p[1], 'menu')
+  text('', { x: 122, y: y, w: 140, h: 44, color: st.wu ? ORANGE : W, align_h: align.LEFT }, pos(st), 'menu')
+  text('ot', { x: 232, y: y, w: 74, h: 44, color: ORANGE, align_h: align.RIGHT }, overText(), 'menu')
+  button('menu', { x: 306, y: y, w: 50, h: 44, text: '', normal_color: 0x000000, press_color: DARK, radius: 12 }, () => { view = 'menu' })
+  for (let i = 0; i < 3; i++) rect({ x: 320, y: y + 12 + i * 8, w: 22, h: 3, radius: 1 }, GRAY)
+}
+
+const overText = () => { const s = box.since(); return s === null ? '' : '+' + clock(s * 1000) }
+
+function frame(st) {
+  const m = muscle(st)
+  if (m) add(widget.STROKE_RECT, { x: 3, y: 3, w: 384, h: 444, radius: 81, line_width: 6, color: m[1] })
+}
+
+function tile(f, x, w, value, unit) {
+  button(f === 'w' ? 'tw' : 'tr', { x: x, y: 158, w: w, h: 90, text: '' }, () => { view = 'adj' })
+  text(f, { x: x, y: 162, w: w, h: 56, text_size: sizeFor(value, 50) }, value, 'adj')
+  text(f + 'u', { x: x, y: 216, w: w, h: 28, text_size: 22, color: GRAY }, unit, 'adj')
+  actions.adj = () => { view = 'adj' }
+}
+
+function buildSet(st, kind, line) {
+  buildSetBody(st, kind, line)
+  frame(st)
+}
+
+function buildSetBody(st, kind, line) {
+  header(st)
+  nameBlock(st, 58, 28)
   if (st.no) {
-    text('', { y: 190, h: 100, color: 0xb0b0b0, text_style: text_style.WRAP }, 'Log this set on the phone')
+    text('', { y: 200, h: 100, color: GRAY, text_style: text_style.WRAP }, 'Log this set on the phone')
     return
   }
-  row('w', 130, weightText(st))
-  row('r', 206, repsText(st))
+  if (weightOnly(st)) tile('r', 50, 290, String(box.r), repsUnit(st))
+  else {
+    tile('w', 50, 142, num(box.w), weightUnit(st))
+    tile('r', 198, 142, String(box.r), repsUnit(st))
+  }
+  text('ln', { x: 24, y: 252, w: 342, h: 40, color: STATUS[kind] }, lineOf(st, kind, line))
+  actions.log = () => box.log(null)
   const marks = ratings(st.ek)
-  if (marks.length) {
-    marks.forEach(([label, v], n) => button('e' + n, {
-      x: 12 + n * 62, y: 284, w: 56, h: 64, text: label, normal_color: st.e === v ? 0x2f6fd0 : 0x1d3557
-    }, () => box.log(v)))
-    button('log', { x: 70, y: 356, w: 250, h: 50, text: 'Log, no ' + st.ek.toUpperCase(), text_size: 24 }, () => box.log(null))
-  } else {
-    button('log', { x: 45, y: 290, w: 300, h: 100, text: 'Log', normal_color: 0x1f6fe0, text_size: 34 }, () => box.log(null))
+  if (!marks.length) {
+    button('log', { x: 60, y: 312, w: 270, h: 78, radius: 39, text: 'Done', text_size: 34, color: INK, normal_color: LIME, press_color: 0x7fb31f }, () => box.log(null))
+    return
   }
+  marks.forEach(([label, v], n) => {
+    const x = 38 + (n % 3) * 107, y = 296 + Math.floor(n / 3) * 73, c = RATING[n], on = st.e === v
+    add(widget.STROKE_RECT, { x: x, y: y, w: 100, h: 66, radius: 24, line_width: 3, color: c })
+    button('e' + n, {
+      x: x + 3, y: y + 3, w: 94, h: 60, radius: 21, text: label, text_size: 36,
+      color: on ? INK : c, normal_color: on ? c : 0x202022, press_color: c
+    }, () => box.log(v))
+  })
 }
 
-const topText = st => {
-  const s = box.since()
-  return (st.wu ? 'Warm-up ' : 'Set ') + st.n[0] + ' of ' + st.n[1] + '  ·  ' + st.p[0] + '/' + st.p[1] +
-    (s === null ? '' : '  ·  +' + clock(s * 1000))
+// The ring: a rounded rectangle whose lime part runs clockwise from the top left and shrinks.
+const R = { x: 9, y: 9, w: 372, h: 432, r: 76, t: 10 }
+const ARC = Math.PI * R.r / 2
+const EDGE_H = R.w - 2 * R.r, EDGE_V = R.h - 2 * R.r
+const PATH = [['h', EDGE_H], ['a', 0], ['v', EDGE_V], ['a', 1], ['h', EDGE_H], ['a', 2], ['v', EDGE_V], ['a', 3]]
+const LENGTH = 2 * EDGE_H + 2 * EDGE_V + 4 * ARC
+
+function buildRing() {
+  add(widget.STROKE_RECT, { x: R.x - R.t / 2, y: R.y - R.t / 2, w: R.w + R.t, h: R.h + R.t, radius: R.r + R.t / 2, line_width: R.t, color: 0x222b14 })
+  // The corners first, so that the edges cover their round ends.
+  const arcs = {}, rects = {}
+  PATH.forEach(([k], i) => { if (k === 'a') arcs[i] = add(widget.ARC, { x: 0, y: 0, w: 2 * R.r + R.t, h: 2 * R.r + R.t, start_angle: 0, end_angle: 0, color: LIME, line_width: R.t }) })
+  PATH.forEach(([k], i) => { if (k !== 'a') rects[i] = add(widget.FILL_RECT, { x: 0, y: 0, w: 0, h: 0, color: LIME }) })
+  ring = PATH.map((_, i) => arcs[i] || rects[i])
+  ring.shown = null
 }
 
-function buildRest(st) {
-  const r = box.restInfo()
-  text('', { y: 24, h: 34, text_size: 24, color: 0xb0b0b0 }, r.p ? 'Paused' : r.sw ? 'Switch sides' : 'Rest')
-  text('left', { y: 56, h: 84, text_size: 76 }, clock(box.restLeft()))
-  if (st.a === 1) {
-    text('', { y: 142, h: 34, text_size: 24, color: 0xb0b0b0, text_style: text_style.ELLIPSIS }, st.x)
-    if (!st.no) {
-      row('w', 180, weightText(st))
-      row('r', 252, repsText(st))
+// The corners' centres and where each part starts, in drawing order.
+const C = [[R.x + R.w - R.r, R.y + R.r], [R.x + R.w - R.r, R.y + R.h - R.r], [R.x + R.r, R.y + R.h - R.r], [R.x + R.r, R.y + R.r]]
+
+function drawRing(frac) {
+  if (!ring) return
+  const len = Math.round(Math.max(0, Math.min(1, frac)) * LENGTH)
+  if (ring.shown === len) return
+  ring.shown = len
+  let at = 0, side = 0
+  PATH.forEach(([k, n], i) => {
+    const part = Math.max(0, Math.min(k === 'a' ? ARC : n, len - at))
+    at += k === 'a' ? ARC : n
+    const w = ring[i]
+    const h = R.t / 2
+    if (k === 'a') {
+      const [cx, cy] = C[n]
+      // 0° is three o'clock, clockwise; the top-right corner starts at -90°.
+      const from = -90 + n * 90
+      w.setProperty(prop.MORE, {
+        x: cx - R.r - h, y: cy - R.r - h, w: 2 * R.r + R.t, h: 2 * R.r + R.t,
+        start_angle: from, end_angle: from + Math.round(90 * part / ARC), color: LIME, line_width: part > 0 ? R.t : 0
+      })
+      return
     }
+    const s = side++
+    // Reach a little into a lit corner on either side, over its round end.
+    const a = i > 0 || len >= LENGTH ? 3 : 0
+    const b = part > 0 && len > at ? 3 : 0
+    const p = part > 0 ? part + a + b : 0
+    const o = s === 0 ? { x: R.x + R.r - a, y: R.y - h, w: p, h: R.t }
+      : s === 1 ? { x: R.x + R.w - h, y: R.y + R.r - a, w: R.t, h: p }
+      : s === 2 ? { x: R.x + R.w - R.r - part - b, y: R.y + R.h - h, w: p, h: R.t }
+      : { x: R.x - h, y: R.y + R.h - R.r - part - b, w: R.t, h: p }
+    w.setProperty(prop.MORE, o)
+  })
+}
+
+function buildRest(st, kind, line) {
+  const r = box.restInfo()
+  buildRing()
+  const n = box.note
+  const top = r.p ? 'Paused' : r.sw ? 'Switch sides' : kind && kind !== 'ok' ? line
+    : n && n.t === 'saved' ? '✓ ' + load(st, n.p.w, n.p.r) + rk(n.p.e, n.p.ek) : ''
+  text('', { x: 40, y: 34, w: 310, h: 36, color: kind && kind !== 'ok' ? STATUS[kind] : r.p || r.sw ? ORANGE : GRAY }, top)
+  text('left', { y: 70, h: 92, text_size: 84 }, clock(box.restLeft()))
+  if (st.a === 1) nextCard(st)
+  if (r.p) button('go', { x: 71, y: 344, w: 120, h: 60, text: 'Resume', text_size: 26 }, () => box.resumeRest())
+  else button('more', { x: 71, y: 344, w: 120, h: 60, text: '+15' }, () => box.addRest(15))
+  button('skip', { x: 199, y: 344, w: 120, h: 60, text: 'Skip' }, () => box.skipRest())
+}
+
+function nextCard(st) {
+  const m = muscle(st)
+  const y = 172, h = 160
+  if (m) add(widget.STROKE_RECT, { x: 40, y: y, w: 310, h: h, radius: 24, line_width: 3, color: m[1] })
+  const go = st.no ? null : 'adj'
+  button(go || 'card', { x: 43, y: y + 3, w: 304, h: h - 6, radius: 21, text: '' }, () => { if (go) view = 'adj' })
+  text('', { x: 50, y: y + 8, w: 290, h: 30, color: GRAY }, 'Next · ' + st.p[0] + '/' + st.p[1] + ' · ' + pos(st), go)
+  text('', { x: 50, y: y + 38, w: 290, h: 62, text_size: 26, text_style: text_style.WRAP }, st.x, go)
+  if (m) text('', { x: 50, y: y + 100, w: 290, h: 24, text_size: 22, color: m[1] }, m[0], go)
+  text('nx', { x: 50, y: y + 124, w: 290, h: 30, text_size: 26, color: LIME }, nextText(st), go)
+}
+
+const nextText = st => st.no ? 'Log it on the phone' : (st.side ? 'Both sides ' : '') + load(st, box.w, box.r) + ' · change'
+
+function pmRow(f, y, value, unit) {
+  button(f + '-', { x: 27, y: y, w: 104, h: 96, text: '−', text_size: 52 }, () => box.step(f, -1))
+  button(f + '+', { x: 259, y: y, w: 104, h: 96, text: '+', text_size: 52 }, () => box.step(f, 1))
+  text(f, { x: 135, y: y + 10, w: 120, h: 54, text_size: sizeFor(value, 48) }, value)
+  text(f + 'u', { x: 131, y: y + 64, w: 128, h: 28, text_size: 22, color: GRAY }, unit)
+}
+
+function buildAdj(st) {
+  text('', { x: 30, y: 30, w: 330, h: 40, text_size: 26, text_style: text_style.ELLIPSIS }, st.x)
+  if (!weightOnly(st)) pmRow('w', 86, num(box.w), weightUnit(st))
+  pmRow('r', weightOnly(st) ? 140 : 196, String(box.r), st.side ? 'both sides' : 'reps')
+  button('ok', { x: 60, y: 326, w: 270, h: 78, radius: 39, text: 'OK', text_size: 34, color: INK, normal_color: LIME, press_color: 0x7fb31f }, () => { view = 'main' })
+}
+
+function buildMenu(st) {
+  button('back', { x: 40, y: 60, w: 310, h: 66, text: '‹ Back' }, () => { view = 'main' })
+  if (ratings(st.ek).length && box.restLeft() === null) {
+    button('norir', { x: 40, y: 134, w: 310, h: 66, text: 'Log without ' + st.ek.toUpperCase() }, () => { view = 'main'; box.log(null) })
   }
-  if (r.p) button('go', { x: 12, y: 326, w: 177, h: 76, text: 'Resume', text_size: 26 }, () => box.resumeRest())
-  else button('more', { x: 12, y: 326, w: 177, h: 76, text: '+15 s' }, () => box.addRest(15))
-  button('skip', { x: 201, y: 326, w: 177, h: 76, text: 'Skip', normal_color: 0x1f6fe0 }, () => box.skipRest())
 }
 
-function row(f, y, t) {
-  button(f + '-', { x: 12, y: y, w: 84, h: 68, text: '−', text_size: 40 }, () => box.step(f, -1))
-  button(f + '+', { x: 294, y: y, w: 84, h: 68, text: '+', text_size: 40 }, () => box.step(f, 1))
-  text(f, { x: 98, y: y, w: 194, h: 68, text_size: 30, text_style: text_style.WRAP }, t)
+function build(st, kind, line) {
+  ring = null
+  if (!st) return message('openGym', 'Waiting for the phone')
+  if (st.a === 0) return message('No workout', 'Start one in openGym on the phone')
+  if (st.a === 1 && view === 'adj' && !st.no) return buildAdj(st)
+  if (st.a === 1 && view === 'menu') return buildMenu(st)
+  if (box.restLeft() !== null) return buildRest(st, kind, line)
+  if (st.a === 2) return message('All sets done', 'Finish the workout on the phone')
+  buildSet(st, kind, line)
 }
 
-// What the buttons and fixed texts depend on. The values and the status line change in place.
-const shape = (st, kind) => JSON.stringify([st && [st.a, st.s, st.x, st.n, st.p, st.no, st.ek, st.e, st.u, st.bw, st.side, st.wu], kind])
+// What the buttons and fixed texts depend on. The values and some lines change in place.
+const shape = (st, more) => JSON.stringify([st && [st.a, st.s, st.x, st.n, st.p, st.no, st.ek, st.e, st.u, st.bw, st.side, st.wu, st.g, st.l], more])
 
 function draw() {
   const st = box.st
+  // A sub-screen belongs to its set: when the phone moves on, so does the watch.
+  const s = st && st.a === 1 ? st.s : null
+  if (view !== 'main' && s !== viewFor) view = 'main'
+  viewFor = s
   const [line, kind] = statusOf(box)
   const left = box.restLeft()
   const r = left === null ? null : box.restInfo()
-  const now = shape(st, [kind, !!r, r && r.p, r && r.sw])
+  const saved = box.note && box.note.t === 'saved' ? box.note.p.id : null
+  const now = shape(st, [view, kind, saved, box.quiet, !!r, r && r.p, r && r.sw, st && weightOnly(st)])
   if (now !== drawn) {
     drawn = now
     widgets.forEach(w => deleteWidget(w))
     widgets = []
     live = {}
     actions = {}
-    build(st)
-    text('status', { y: 408, h: 34, text_size: 20, color: COLORS[kind] }, line)
+    build(st, kind, line)
   }
   if (st && st.a === 1 && !st.no) {
-    set('w', weightText(st))
-    set('r', repsText(st))
+    set('w', num(box.w))
+    set('r', String(box.r))
+    set('nx', nextText(st))
+    set('ln', lineOf(st, kind, line))
   }
-  if (left === null) { if (st && st.a === 1) set('top', topText(st)) } else set('left', clock(left))
-  set('status', line)
+  if (left === null) set('ot', overText())
+  else {
+    set('left', clock(left))
+    const T = r.T || left
+    drawRing(T > 0 ? left / T : 0)
+  }
   keepOn()
 }
 

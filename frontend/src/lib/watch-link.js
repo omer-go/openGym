@@ -1,12 +1,14 @@
 // What the watch app (watch/) shows and what a set logged on it does to the workout. Pure: the
 // wiring to the native bridge is watch-bridge.js, the message format is in watch/README.md.
-import { modeOf, isBw, isPerSide, repStep, EFFORT, effortOf, supersetUnits, unitOf, cascadeWeight, bestWeightForEntry } from './history.js'
+import { lastEntryFor, modeOf, isBw, isPerSide, repStep, EFFORT, effortOf, supersetUnits, unitOf, cascadeWeight, bestWeightForEntry } from './history.js'
 import { nextUnfinishedUnit, supersetFlowStep, restAfterSet, restSecFor, warmupRestSecFor } from './supersetFlow.js'
 import { pyramidRestFor } from './pyramid.js'
 import { isWarmupRow, isSideSet, isDropSet, isRestPauseSet, WEIGHT_ORIGIN_MANUAL } from './workout-model.js'
 import { weightIncrement } from './progression.js'
 import { exOr } from './exercises.js'
 import { exerciseNameFor } from './i18n-core.js'
+import { GROUP_COLOR_IDS, groupOfExercise } from './muscle-colors.js'
+import { kindOfEntry } from './conditioning.js'
 
 const cfgOf = e => ({ ...(e.target || {}), id: e.id })
 const list = v => (Array.isArray(v) ? v : [])
@@ -62,6 +64,8 @@ export function watchState(S) {
     n: [kin.indexOf(set) + 1, kin.length],
     p: [idx + 1, A.entries.length],
   }
+  const g = groupOfExercise(exOr(e.id))
+  if (GROUP_COLOR_IDS.includes(g)) st.g = g
   if (warm) st.wu = 1
   if (!watchCanLog(e, i)) return { ...st, no: 1 }
   const ek = warm ? 'none' : effortKind(S)
@@ -74,7 +78,19 @@ export function watchState(S) {
   st.u = S.unit || 'kg'
   if (isBw(cfg)) st.bw = 1
   if (isPerSide(cfg)) st.side = 1
+  if (!warm) st.l = lastTime(S, e, ek, st.n[0])
   return st
+}
+
+// The set in the same place last time, as the card's "Last time" line reads it (the routine's own
+// last session, work sets only), or the last one when there were fewer: [w, r, rating or null].
+// null: never done.
+function lastTime(S, e, ek, n) {
+  const sets = lastEntryFor(S, e.id, e.rid, kindOfEntry(e))?.sets
+  if (!sets?.length) return null
+  const q = sets[Math.min(n, sets.length) - 1]
+  const v = ek !== 'none' && q[ek] != null ? q[ek] : null
+  return [Number(q.w) || 0, Number(q.r) || 0, v]
 }
 
 /**

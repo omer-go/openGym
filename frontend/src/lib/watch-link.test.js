@@ -33,6 +33,23 @@ describe('watchState', () => {
     for (const r of rows) expect(watchState(state([entry([r])])).no).toBe(1)
     expect(watchState(state([entry([{ sec: 30, done: false }], { target: { mode: 'time' } })])).no).toBe(1)
   })
+  it('names the muscle group of an exercise that has one', () => {
+    expect(watchState(state([entry([row()], { id: '1029' })])).g).toBe('chest')
+    expect(watchState(one()).g).toBe(undefined)
+  })
+  it('says what the same set was last time, or that there was none', () => {
+    const S = state([entry([row({ phase: 'warmup' }), row(), row(), row()])])
+    expect(watchState(S).l).toBe(undefined)
+    S.active.entries[0].sets[0].done = true
+    expect(watchState(S).l).toBe(null)
+    const old = [row({ phase: 'warmup', w: 20, done: true }), row({ w: 55, r: 9, rir: 2, done: true }), row({ w: 57.5, r: 7, done: true })]
+    S.workouts = [{ id: 'w1', d: '2026-11-20', entries: [{ id: 'c_a', sets: old }] }]
+    expect(watchState(S).l).toEqual([55, 9, 2])
+    S.active.entries[0].sets[1].done = true
+    expect(watchState(S).l).toEqual([57.5, 7, null])
+    S.active.entries[0].sets[2].done = true
+    expect(watchState(S).l).toEqual([57.5, 7, null])
+  })
   it('goes on to what is left, past the marked exercise, and says when all is done', () => {
     const S = state([entry([row()]), entry([row({ done: true })]), entry([row()])])
     S.active.cur = 1

@@ -39,10 +39,11 @@ Never hand out a `--dev` build. Open the `.zab` from `watch/app/dist` with Gadge
 only accepts this app, never firmware, and only from adb. Set `WATCH_DEVICE` (the watch's address)
 and `WATCH_SERIAL` (the phone's adb serial):
 
-    watch.py shot out.bmp | install app.zab | act w+   (w- r+ r- log more skip go, e0 to e5; act needs --dev)
+    watch.py shot out.bmp | install app.zab | act adj   (see below; act needs --dev)
 
-`act` presses a button by its name: `w±`/`r±` weight and reps, `e0`…`e5` the rating, `log`, and
-on the rest screen `more` (+15 s), `go` (Resume) and `skip`. A release build ignores it.
+`act` presses a button by its name: `e0`…`e5` the rating, `log` (logs without one), `adj` opens the
+Change screen with `w±`/`r±` and `ok`, `menu` opens the menu with `back` and `norir`, and on the
+rest screen `more` (+15 s), `go` (Resume) and `skip`. A release build ignores it.
 
 ## Messages
 
@@ -70,6 +71,8 @@ are done. With `a` 1:
 | `r`, `rs` | reps and their step; `side` 1: both sides together |
 | `ek`, `e` | `rir`, `rpe` or `none`, and the rating already there |
 | `u`, `bw` | unit; 1 for bodyweight |
+| `g` | the muscle group, for its colour; left out when the exercise has none |
+| `l` | [w, r, rating] of the same set last time, `null` for none; left out for a warm-up |
 
 With `a` 1 or 2 and a rest running it carries `rt`: `id` names the rest and its end, `l` the
 milliseconds left when it was sent, `T` the whole rest, `p` 1 when paused, `sw` 1 for the pause
