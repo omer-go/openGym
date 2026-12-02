@@ -67,13 +67,14 @@ are done. With `a` 1:
 
 | | |
 |---|---|
-| `s` | the set: session, exercise index, exercise id, set index, set count, joined by `\|` |
+| `s` | the set: session, exercise index, exercise id, set index, set count, joined by `\|`; for one side of a left/right row a sixth part, `L` or `R` |
+| `sd` | `L` or `R`: that side, with its own `w`, `r` and rating. Left comes first, then Right with Left's values where they were the same |
 | `x` | exercise name |
 | `n` | [set, of], warm-ups counted apart; `wu` 1 for a warm-up |
 | `p` | [exercise, of] |
 | `no` | 1: log this one on the phone. The fields below are then left out |
 | `w`, `ws` | weight and its step |
-| `r`, `rs` | reps and their step; `side` 1: both sides together |
+| `r`, `rs` | reps and their step; `side` 1: both sides together, in one number |
 | `ek`, `e` | `rir`, `rpe` or `none`, and the rating already there |
 | `u`, `bw` | unit; 1 for bodyweight |
 | `g` | the muscle group, for its colour; left out when the exercise has none |
@@ -130,7 +131,8 @@ kept) and the app on the watch again. Then drive the watch with `watch.py act` a
 ## When a set counts as saved
 
 Fix, undo and skip go the same way as a log, one at a time, and undo also stops a rest that was for
-that set. Only once the phone says so. The watch writes the set to a file before sending it and sends it
+that set. Only once the phone says so. A side is ticked on its own, and the rest only starts once
+both sides are done. The watch writes the set to a file before sending it and sends it
 again until it gets `ack` or `rej`. The phone sends `ack` only after its own save reached the disk,
 and remembers the last 50 ids, so a repeat is confirmed and not logged twice.
 

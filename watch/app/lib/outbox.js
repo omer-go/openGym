@@ -244,7 +244,7 @@ export function createOutbox(io, saved) {
   box.log = e => {
     if (!box.canLog()) return false
     const st = box.st
-    if (!queue({ t: 'log', s: st.s, w: box.w, r: box.r, e: e == null ? null : e, ek: st.ek, x: st.x, n: st.n })) return false
+    if (!queue({ t: 'log', s: st.s, w: box.w, r: box.r, e: e == null ? null : e, ek: st.ek, x: st.x, n: st.n, sd: st.sd })) return false
     since = 0
     return true
   }
@@ -285,7 +285,7 @@ export function createOutbox(io, saved) {
     const f = box.st.f
     box.fx = null
     if (x.w === f.w && x.r === f.r && x.e === f.e) return true
-    return queue({ t: 'fix', s: x.s, w: x.w, r: x.r, e: x.e, ek: x.ek, x: x.x, n: x.n })
+    return queue({ t: 'fix', s: x.s, w: x.w, r: x.r, e: x.e, ek: x.ek, x: x.x, n: x.n, sd: x.sd })
   }
 
   /** Unticks the last set on the phone. */
@@ -293,7 +293,7 @@ export function createOutbox(io, saved) {
     const x = box.fx
     if (!fixable()) return false
     box.fx = null
-    return queue({ t: 'undo', s: x.s, x: x.x, n: x.n })
+    return queue({ t: 'undo', s: x.s, x: x.x, n: x.n, sd: x.sd })
   }
 
   /** Every second or so while the app is on. */
@@ -327,7 +327,8 @@ export const REASONS = {
   undone: 'Not ticked on the phone'
 }
 
-const short = p => p.w ? p.w + ' × ' + p.r : p.r + ' reps'
+export const SIDE = { L: 'left', R: 'right' }
+const short = p => (p.w ? p.w + ' × ' + p.r : p.r + ' reps') + (p.sd ? ' ' + SIDE[p.sd] : '')
 const DOING = { log: p => 'Saving ' + short(p) + '…', fix: p => 'Fixing ' + short(p) + '…', undo: () => 'Undoing…', skip: () => 'Skipping…' }
 const DONE = { log: p => 'Saved ' + short(p), fix: p => 'Fixed ' + short(p), undo: () => 'Undone', skip: () => 'Warm-up skipped' }
 

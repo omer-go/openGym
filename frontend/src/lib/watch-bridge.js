@@ -3,7 +3,7 @@
 import { useStore } from '../store/useStore.js'
 import { useUI } from '../store/useUI.js'
 import { MOBILE, isAndroid, onAppActive } from './mobile.js'
-import { checkRest, checkSet, restState, setKey, skipWarm, tickLog, undoLog, watchState, writeFix, writeLog } from './watch-link.js'
+import { checkRest, checkSet, doneOf, restState, setKey, skipWarm, tickLog, undoLog, watchState, writeFix, writeLog } from './watch-link.js'
 
 let pluginP = null
 // In an object: the plugin proxy answers any property, `then` too, and would be awaited forever.
@@ -45,35 +45,37 @@ async function send(extra) {
   } catch { lastSent = null }
 }
 
-function tick({ idx, i, ...values }) {
+function tick({ idx, i, sd, ...values }) {
   const key = setKey(useStore.getState().S.active, idx, i)
-  useStore.getState().update(s => writeLog(s, { idx, i, ...values }), true)
+  useStore.getState().update(s => writeLog(s, { idx, i, sd, ...values }), true)
   const A = useStore.getState().S.active
   // The save can join in another copy's changes; tick only the row that was asked for.
-  if (!A || setKey(A, idx, i) !== key || A.entries[idx].sets[i].done) return
-  if (logger) { logger(idx, i); return }
+  if (!A || setKey(A, idx, i) !== key || doneOf(A.entries[idx].sets[i], sd)) return
+  if (logger) { logger(idx, i, sd); return }
   let after = null
-  useStore.getState().update(s => { after = tickLog(s, idx, i) }, true)
+  useStore.getState().update(s => { after = tickLog(s, idx, i, undefined, sd) }, true)
   if (after?.stop) useUI.getState().stopRest()
   if (after?.rest) useUI.getState().startRest(after.rest.sec, idx, { forSet: i })
 }
 
 // Each change, and whether it is there afterwards: the save can join in another copy's changes.
-const doneAt = (A, idx, i, s) => !!A && setKey(A, idx, i) === s && A.entries[idx].sets[i].done
+// s is the row's key, without the side.
+const doneAt = (A, v, s) => !!A && setKey(A, v.idx, v.i) === s && doneOf(A.entries[v.idx].sets[v.i], v.sd)
+const rowKey = s => s.split('|').slice(0, 5).join('|')
 const kinds = {
-  log: { apply: tick, landed: (A, v, s) => doneAt(A, v.idx, v.i, s) },
+  log: { apply: tick, landed: (A, v, s) => doneAt(A, v, rowKey(s)) },
   fix: {
     apply: v => useStore.getState().update(s => writeFix(s, v), true),
-    landed: (A, v, s) => doneAt(A, v.idx, v.i, s)
+    landed: (A, v, s) => doneAt(A, v, rowKey(s))
   },
   undo: {
-    apply: ({ idx, i }) => {
-      useStore.getState().update(s => undoLog(s, idx, i), true)
+    apply: ({ idx, i, sd }) => {
+      useStore.getState().update(s => undoLog(s, idx, i, sd), true)
       // The rest this set started goes with its tick.
       const { timer, stopRest } = useUI.getState()
       if (timer && timer.forIdx === idx && timer.forSet === i) stopRest()
     },
-    landed: (A, v, s) => !!A && setKey(A, v.idx, v.i) === s && !A.entries[v.idx].sets[v.i].done
+    landed: (A, v, s) => !!A && setKey(A, v.idx, v.i) === rowKey(s) && !doneOf(A.entries[v.idx].sets[v.i], v.sd)
   },
   skip: {
     apply: ({ idx, i }) => {

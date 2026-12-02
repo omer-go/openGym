@@ -423,3 +423,20 @@ test('an undo that stops the rest shows no time over it', () => {
   assert.equal(r.box.restLeft(), null)
   assert.equal(r.box.since(), null)
 })
+
+test('a side is its own set: new values, its name in the status, and only s on the wire', () => {
+  const L = { ...ST, s: ST.s + '|L', sd: 'L' }
+  const r = rig(); r.box.onMessage(L); r.time += 1000
+  r.box.step('r', 1)
+  assert.equal(r.box.log(1), true)
+  assert.deepEqual(r.logs(), [{ t: 'log', k: 'K', id: 'id1', s: L.s, w: 80, r: 9, e: 1, ek: 'rir' }])
+  assert.deepEqual(statusOf(r.box), ['Saving 80 × 9 left…', 'wait'])
+  const R = { ...ST, s: ST.s + '|R', sd: 'R', r: 9, f: { ...L, r: 9, e: 1 } }
+  r.box.onMessage({ ...R, ack: 'id1' })
+  assert.deepEqual(statusOf(r.box), ['Saved 80 × 9 left', 'ok'])
+  assert.equal(r.box.r, 9)
+  r.box.openFix(); r.box.fixStep('r', -1)
+  assert.equal(r.box.sendFix(), true)
+  assert.deepEqual(r.sent.at(-1), { t: 'fix', k: 'K', id: 'id2', s: L.s, w: 80, r: 8, e: 1, ek: 'rir' })
+  assert.deepEqual(statusOf(r.box), ['Fixing 80 × 8 left…', 'wait'])
+})

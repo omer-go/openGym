@@ -132,6 +132,28 @@ describe('watch bridge', () => {
     })
   })
 
+  describe('left and right', () => {
+    const half = () => ({ w: 60, r: 8, done: false })
+    const row0 = () => t.S.active.entries[0].sets[0]
+    beforeEach(() => { t.S.active.entries[0].sets = [0, 1].map(() => ({ w: 60, r: 16, done: false, sides: { L: half(), R: half() } })) })
+    it('logs each side apart, and Right comes next', async () => {
+      await tell(log({ s: 's1|0|c_a|0|2|L', r: 9 }))
+      expect(row0().sides.L).toMatchObject({ r: 9, done: true })
+      expect(row0().done).toBe(false)
+      expect(answers().at(-1)).toMatchObject({ ack: 'a-1', s: 's1|0|c_a|0|2|R', sd: 'R', r: 9 })
+      await tell(log({ id: 'a-2', s: 's1|0|c_a|0|2|R', r: 7 }))
+      expect(row0()).toMatchObject({ done: true, r: 16 })
+      expect(answers().at(-1)).toMatchObject({ ack: 'a-2', s: 's1|0|c_a|1|2|L' })
+    })
+    it('unticks only the side it names', async () => {
+      await tell(log({ s: 's1|0|c_a|0|2|L' }))
+      await tell(log({ id: 'a-2', s: 's1|0|c_a|0|2|R' }))
+      await tell({ t: 'undo', id: 'u-1', s: 's1|0|c_a|0|2|R' })
+      expect([row0().sides.L.done, row0().sides.R.done]).toEqual([true, false])
+      expect(answers().at(-1)).toMatchObject({ ack: 'u-1', s: 's1|0|c_a|0|2|R' })
+    })
+  })
+
   describe('rest', () => {
     const start = () => { t.timer = { left: 60, total: 90, endsAt: Date.now() + 60000 } }
     const later = () => new Promise(r => setTimeout(r, 320))

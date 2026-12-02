@@ -4,7 +4,7 @@ import { writeFileSync, readFileSync, rmSync } from '@zos/fs'
 import * as display from '@zos/display'
 import { Vibrator, VIBRATOR_SCENE_SHORT_STRONG, VIBRATOR_SCENE_DURATION_LONG } from '@zos/sensor'
 import { createTimer, stopTimer } from '@zos/timer'
-import { clock, createOutbox, ratings, statusOf } from '../lib/outbox'
+import { SIDE, clock, createOutbox, ratings, statusOf } from '../lib/outbox'
 import { TYPE_OPEN, TYPE_CLOSE, TYPE_MESSAGE, PHONE_PORT, openFrame, closeFrame, messageFrame, readFrame, utf8Decode, utf8Encode } from '../lib/wire'
 import { DEV } from '../lib/dev'
 
@@ -154,7 +154,7 @@ const rk = (v, ek) => v == null ? '' : ' @' + (ek === 'rir' ? (v === 0.5 ? '½' 
 const load = (st, w, r) => (w || !st.bw ? num(w) + ' × ' : '') + r + (!w && st.bw ? ' reps' : '')
 const pos = st => (st.wu ? 'Warm-up ' : 'Set ') + st.n[0] + '/' + st.n[1]
 const weightOnly = st => st.bw && !box.w
-const repsUnit = st => st.side ? 'reps, both sides' : weightOnly(st) ? 'reps, bodyweight' : 'reps'
+const repsUnit = st => st.sd ? '' : st.side ? 'reps, both sides' : weightOnly(st) ? 'reps, bodyweight' : 'reps'
 const weightUnit = st => st.bw ? st.u + ' added' : st.u
 
 function message(title, sub) {
@@ -173,7 +173,7 @@ function nameBlock(st, y, size) {
 function savedText(st, line) {
   const p = box.note.p
   if (p.t === 'undo' || p.t === 'skip') return line
-  return '✓ ' + load(st, p.w, p.r) + rk(p.e, p.ek) + (fixesSaved() ? ' · fix' : '')
+  return '✓ ' + load(st, p.w, p.r) + rk(p.e, p.ek) + (p.sd ? ' ' + SIDE[p.sd] : '') + (fixesSaved() ? ' · fix' : '')
 }
 const fixesSaved = () => {
   const n = box.note
@@ -212,10 +212,15 @@ function frame(st) {
   if (m) add(widget.STROKE_RECT, { x: 3, y: 3, w: 384, h: 444, radius: 81, line_width: 6, color: m[1] })
 }
 
-function tile(f, x, w, value, unit) {
+function tile(f, x, w, value, unit, sd) {
   button(f === 'w' ? 'tw' : 'tr', { x: x, y: 158, w: w, h: 90, text: '' }, () => { view = 'adj' })
   text(f, { x: x, y: 162, w: w, h: 56, text_size: sizeFor(value, 50) }, value, 'adj')
-  text(f + 'u', { x: x, y: 216, w: w, h: 28, text_size: 22, color: GRAY }, unit, 'adj')
+  if (sd) {
+    // Which side: a pill, as it is easy to miss that Right is a set of its own.
+    const pw = 96
+    tappable(rect({ x: x + (w - pw) / 2, y: 217, w: pw, h: 26, radius: 13 }, LIME), 'adj')
+    text('', { x: x, y: 216, w: w, h: 28, text_size: 20, color: INK }, SIDE[sd].toUpperCase(), 'adj')
+  } else text(f + 'u', { x: x, y: 216, w: w, h: 28, text_size: 22, color: GRAY }, unit, 'adj')
   actions.adj = () => { view = 'adj' }
 }
 
@@ -228,10 +233,10 @@ function buildSet(st, kind, line) {
     text('', { y: 200, h: 100, color: GRAY, text_style: text_style.WRAP }, 'Log this set on the phone')
     return
   }
-  if (weightOnly(st)) tile('r', 50, 290, String(box.r), repsUnit(st))
+  if (weightOnly(st)) tile('r', 50, 290, String(box.r), repsUnit(st), st.sd)
   else {
     tile('w', 50, 142, num(box.w), weightUnit(st))
-    tile('r', 198, 142, String(box.r), repsUnit(st))
+    tile('r', 198, 142, String(box.r), repsUnit(st), st.sd)
   }
   actions.lnfix = () => { if (fixesSaved() && box.since() === null) openFix() }
   if (st.wu && !(kind && kind !== 'ok')) {
@@ -334,7 +339,7 @@ function nextCard(st) {
   text('nx', { x: 50, y: y + 124, w: 290, h: 30, text_size: 26, color: LIME }, nextText(st), go)
 }
 
-const nextText = st => st.no ? 'Log it on the phone' : (st.side ? 'Both sides ' : '') + load(st, box.w, box.r) + ' · change'
+const nextText = st => st.no ? 'Log it on the phone' : (st.sd ? (st.sd === 'L' ? 'Left ' : 'Right ') : st.side ? 'Both sides ' : '') + load(st, box.w, box.r) + ' · change'
 
 function pmRow(f, y, value, unit) {
   button(f + '-', { x: 27, y: y, w: 104, h: 96, text: '−', text_size: 52 }, () => box.step(f, -1))
@@ -346,7 +351,7 @@ function pmRow(f, y, value, unit) {
 function buildAdj(st) {
   text('', { x: 30, y: 30, w: 330, h: 40, text_size: 26, text_style: text_style.ELLIPSIS }, st.x)
   if (!weightOnly(st)) pmRow('w', 86, num(box.w), weightUnit(st))
-  pmRow('r', weightOnly(st) ? 140 : 196, String(box.r), st.side ? 'both sides' : 'reps')
+  pmRow('r', weightOnly(st) ? 140 : 196, String(box.r), st.sd ? 'reps ' + SIDE[st.sd] : st.side ? 'both sides' : 'reps')
   button('ok', { x: 60, y: 326, w: 270, h: 78, radius: 39, text: 'OK', text_size: 34, color: INK, normal_color: LIME, press_color: 0x7fb31f }, () => { view = 'main' })
 }
 
@@ -376,7 +381,7 @@ function buildFix() {
   if (m) rect({ x: 30, y: 31, w: 14, h: 14, radius: 7 }, m[1])
   text('', { x: m ? 50 : 30, y: 18, w: m ? 310 : 330, h: 40, text_size: 22, align_h: m ? align.LEFT : align.CENTER_H, text_style: text_style.ELLIPSIS }, label)
   if (!fixWeightOnly(x)) fixRow('w', 64, num(x.w), x.bw ? x.u + ' added' : x.u)
-  fixRow('r', fixWeightOnly(x) ? 100 : 136, String(x.r), x.side ? 'reps, both sides' : 'reps')
+  fixRow('r', fixWeightOnly(x) ? 100 : 136, String(x.r), x.sd ? 'reps ' + SIDE[x.sd] : x.side ? 'reps, both sides' : 'reps')
   ratings(x.ek).forEach(([lbl, v], n) => {
     const bx = 38 + (n % 3) * 107, by = 210 + Math.floor(n / 3) * 62, c = RATING[n], on = x.e === v
     button('fe' + n, {
@@ -405,7 +410,7 @@ function build(st, kind, line) {
 }
 
 // What the buttons and fixed texts depend on. The values and some lines change in place.
-const shape = (st, more) => JSON.stringify([st && [st.a, st.s, st.x, st.n, st.p, st.no, st.ek, st.e, st.u, st.bw, st.side, st.wu, st.g, st.l, st.f && st.f.s], more])
+const shape = (st, more) => JSON.stringify([st && [st.a, st.s, st.x, st.n, st.p, st.no, st.ek, st.e, st.u, st.bw, st.side, st.sd, st.wu, st.g, st.l, st.f && st.f.s], more])
 
 function draw() {
   const st = box.st

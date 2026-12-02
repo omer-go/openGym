@@ -1923,7 +1923,7 @@ function ActiveWorkout() {
   // A set logged on the watch is ticked here, like a tap on its check, while this screen is up.
   const toggleRef = useRef(toggle)
   toggleRef.current = toggle
-  useEffect(() => (editing ? undefined : setWatchLogger((idx, i) => toggleRef.current(idx, i, undefined, { quiet: true }))), [editing])
+  useEffect(() => (editing ? undefined : setWatchLogger((idx, i, sd) => toggleRef.current(idx, i, sd, { quiet: true }))), [editing])
 
   // After the finished exercise folded away (toggle, above), or an exercise was added (addExercise):
   // the new current one is the next thing

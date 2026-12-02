@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkLog, checkRest, checkSet, currentSet, restState, setKey, skipWarm, tickLog, undoLog, watchState, writeFix, writeLog } from './watch-link.js'
+import { checkLog, checkRest, checkSet, currentSet, doneOf, restState, setKey, sideKey, skipWarm, tickLog, undoLog, watchState, writeFix, writeLog } from './watch-link.js'
 
 const row = (x = {}) => ({ w: 60, r: 8, done: false, ...x })
 const entry = (sets, x = {}) => ({ id: 'c_a', target: { mode: 'reps', sets: sets.length, reps: 8, weight: 60, bodyweight: false, inc: 2.5 }, sets, ...x })
@@ -29,7 +29,7 @@ describe('watchState', () => {
     expect(watchState(S)).toMatchObject({ rs: 2, side: 1 })
   })
   it('leaves rows it cannot log to the phone', () => {
-    const rows = [row({ type: 'dropset' }), row({ type: 'restpause' }), row({ sides: { L: {}, R: {} } })]
+    const rows = [row({ type: 'dropset' }), row({ type: 'restpause' }), row({ side: 'L' })]
     for (const r of rows) expect(watchState(state([entry([r])])).no).toBe(1)
     expect(watchState(state([entry([{ sec: 30, done: false }], { target: { mode: 'time' } })])).no).toBe(1)
   })
@@ -226,5 +226,74 @@ describe('rest', () => {
     expect(checkRest(P, { ...m, a: 15 }, 40000)).toEqual({ status: 'ok', add: 15, go: true })
     expect(checkRest(T, { ...m, r: '100000' }, 40000)).toEqual({ status: 'ack' })
     expect(checkRest(P, { ...m, r: '100000' }, 40000)).toEqual({ status: 'ack' })
+  })
+})
+
+describe('left and right', () => {
+  const half = (x = {}) => ({ w: 60, r: 8, done: false, ...x })
+  const two = (L = {}, R = {}) => ({ w: 60, r: 16, done: false, sides: { L: half(L), R: half(R) } })
+  const S2 = (...rows) => state([entry(rows.length ? rows : [two(), two()])])
+  const msg = (S, t, sd, x = {}) => ({ t, id: 'a-1', s: sideKey(S.active, 0, 0, sd), w: 60, r: 8, e: 2, ek: 'rir', ...x })
+  it('shows each side as a set of its own, left first', () => {
+    const S = S2()
+    S.active.entries[0].target.side = true
+    expect(watchState(S)).toMatchObject({ a: 1, s: 's1|0|c_a|0|2|L', sd: 'L', w: 60, r: 8, rs: 1, n: [1, 2] })
+    expect(watchState(S).side).toBe(undefined)
+    S.active.entries[0].sets[0].sides.L.done = true
+    expect(watchState(S)).toMatchObject({ s: 's1|0|c_a|0|2|R', sd: 'R', n: [1, 2] })
+    expect(currentSet(S.active)).toEqual({ idx: 0, i: 0, sd: 'R' })
+  })
+  it('logs one side, with no rest until both are done', () => {
+    const S = S2()
+    const v = checkSet(S, msg(S, 'log', 'L', { r: 9, e: 1 }))
+    expect(v).toMatchObject({ status: 'ok', idx: 0, i: 0, sd: 'L', r: 9 })
+    writeLog(S, v)
+    expect(tickLog(S, 0, 0, 5, 'L')).toEqual({ stop: false, rest: null })
+    const r0 = S.active.entries[0].sets[0]
+    expect(r0.sides.L).toMatchObject({ r: 9, rir: 1, done: true })
+    expect(r0).toMatchObject({ done: false, at: 5 })
+    expect(r0.sides.R.r).toBe(9)                   // Right starts where Left ended
+    expect(watchState(S).f).toMatchObject({ s: 's1|0|c_a|0|2|L', sd: 'L', r: 9, e: 1 })
+    expect(checkSet(S, msg(S, 'log', 'L')).reason).toBe('done')
+    const w = checkSet(S, msg(S, 'log', 'R', { r: 7 }))
+    writeLog(S, w)
+    expect(tickLog(S, 0, 0, 9, 'R').rest).not.toBe(null)
+    expect(S.active.entries[0].sets[0]).toMatchObject({ done: true, r: 16 })
+    expect(watchState(S).f).toMatchObject({ s: 's1|0|c_a|0|2|R', r: 7 })
+  })
+  it('carries a changed weight to the rows below and to Right', () => {
+    const S = S2()
+    writeLog(S, checkSet(S, msg(S, 'log', 'L', { w: 65 })))
+    const rows = S.active.entries[0].sets
+    expect([rows[0].sides.R.w, rows[1].sides.L.w]).toEqual([65, 65])
+  })
+  it('leaves Right alone once it was changed', () => {
+    const S = S2(two({}, { r: 6 }), two())
+    writeLog(S, checkSet(S, msg(S, 'log', 'L', { r: 9 })))
+    expect(S.active.entries[0].sets[0].sides.R.r).toBe(6)
+  })
+  it('fixes and unticks one side only', () => {
+    const S = S2(two({ done: true, rir: 2 }, { done: true, rir: 3 }), two())
+    Object.assign(S.active.entries[0].sets[0], { done: true, at: 5 })
+    const f = checkSet(S, msg(S, 'fix', 'L', { r: 5, e: null }))
+    expect(f).toMatchObject({ status: 'ok', sd: 'L' })
+    writeFix(S, f)
+    const r0 = () => S.active.entries[0].sets[0]
+    expect(r0().sides.L.r).toBe(5)
+    expect('rir' in r0().sides.L).toBe(false)
+    expect(r0().sides.R).toMatchObject({ r: 8, rir: 3 })
+    undoLog(S, 0, 0, 'R')
+    expect([doneOf(r0(), 'L'), doneOf(r0(), 'R')]).toEqual([true, false])
+    expect('rir' in r0().sides.R).toBe(false)
+    expect(S.active.entries[0].sets[0]).toMatchObject({ done: false, at: 5 })
+    expect(checkSet(S, msg(S, 'undo', 'R')).reason).toBe('undone')
+    undoLog(S, 0, 0, 'L')
+    expect(S.active.entries[0].sets[0].at).toBe(undefined)
+  })
+  it('takes a side that does not match the row as stale', () => {
+    const S = S2()
+    expect(checkSet(S, { ...msg(S, 'log'), s: 's1|0|c_a|0|2' }).reason).toBe('stale')
+    const P = one()
+    expect(checkSet(P, { ...msg(P, 'log'), s: 's1|0|c_a|0|2|L' }).reason).toBe('stale')
   })
 })

@@ -3,7 +3,7 @@
 import { lastEntryFor, modeOf, isBw, isPerSide, repStep, EFFORT, effortOf, supersetUnits, unitOf, cascadeWeight, bestWeightForEntry, removeRowAt } from './history.js'
 import { nextUnfinishedUnit, supersetFlowStep, restAfterSet, restSecFor, warmupRestSecFor } from './supersetFlow.js'
 import { pyramidRestFor } from './pyramid.js'
-import { isWarmupRow, isSideSet, isDropSet, isRestPauseSet, WEIGHT_ORIGIN_MANUAL } from './workout-model.js'
+import { isWarmupRow, isSideSet, isDropSet, isRestPauseSet, hasCompletedWork, setSideField, toggleSide, WEIGHT_ORIGIN_MANUAL } from './workout-model.js'
 import { weightIncrement } from './progression.js'
 import { exOr } from './exercises.js'
 import { exerciseNameFor } from './i18n-core.js'
@@ -26,10 +26,20 @@ export const liveSession = S => {
 export const setKey = (A, idx, i) =>
   [A.id || A.start, idx, A.entries[idx]?.id, i, list(A.entries[idx]?.sets).length].join('|')
 
-// A row the watch can log: weight and reps, nothing else to fill in.
+// One side of a left/right row ('L' or 'R') is a set of its own on the watch, named with it.
+export const sideKey = (A, idx, i, sd) => setKey(A, idx, i) + (sd ? '|' + sd : '')
+
+// Whether a row, or one side of it, is ticked.
+export const doneOf = (set, sd) => !!(sd ? set?.sides?.[sd]?.done : set?.done)
+
+// The side to do next in a left/right row: left first.
+const nextSide = set => isSideSet(set) ? (set.sides.L.done && !set.sides.R.done ? 'R' : 'L') : undefined
+
+// A row the watch can log: weight and reps, nothing else to fill in. A left/right row too, one
+// side at a time.
 export const watchCanLog = (e, i) => {
   const s = e?.sets?.[i]
-  return !!s && modeOf(cfgOf(e)) === 'reps' && !s.side && !isSideSet(s) && !isDropSet(s) && !isRestPauseSet(s)
+  return !!s && modeOf(cfgOf(e)) === 'reps' && !s.side && !isDropSet(s) && !isRestPauseSet(s)
 }
 
 // The next set to do: in the marked exercise, or its superset partner, or the next unfinished unit.
@@ -41,23 +51,26 @@ export function currentSet(A) {
   const own = unitOf(units, cur)
   let idx = hasWork(entries[cur]) ? cur : own.find(k => hasWork(entries[k]))
   if (idx == null) idx = nextUnfinishedUnit(entries, units, cur)?.find(k => hasWork(entries[k]))
-  return idx == null ? null : { idx, i: entries[idx].sets.findIndex(s => !s.done) }
+  if (idx == null) return null
+  const i = entries[idx].sets.findIndex(s => !s.done)
+  return { idx, i, sd: nextSide(entries[idx].sets[i]) }
 }
 
 const effortKind = S => { const k = effortOf(S); return EFFORT[k] ? k : 'none' }
 
 // One row as the watch shows it: the set screen's fields, or with `no` the ones it needs to say
-// "log this on the phone".
-function rowView(S, A, idx, i) {
+// "log this on the phone". sd: the side of a left/right row, whose own values it shows.
+function rowView(S, A, idx, i, sd) {
   const e = A.entries[idx]
-  const set = e.sets[i]
-  const warm = isWarmupRow(set)
+  const row = e.sets[i]
+  const set = sd ? row.sides[sd] : row
+  const warm = isWarmupRow(row)
   const kin = e.sets.filter(s => isWarmupRow(s) === warm)
   const cfg = cfgOf(e)
   const v = {
-    s: setKey(A, idx, i),
+    s: sideKey(A, idx, i, sd),
     x: Array.from(exerciseNameFor(exOr(e.id)) || '').slice(0, 80).join(''),
-    n: [kin.indexOf(set) + 1, kin.length],
+    n: [kin.indexOf(row) + 1, kin.length],
     p: [idx + 1, A.entries.length],
   }
   const g = groupOfExercise(exOr(e.id))
@@ -68,21 +81,25 @@ function rowView(S, A, idx, i) {
   v.w = Number(set.w) || 0
   v.ws = weightIncrement(cfg, S.unit)
   v.r = Number(set.r) || 0
-  v.rs = repStep(cfg)
+  v.rs = sd ? 1 : repStep(cfg)   // one side counts its own reps
   v.ek = ek
   v.e = ek !== 'none' && set[ek] != null ? set[ek] : null
   v.u = S.unit || 'kg'
   if (isBw(cfg)) v.bw = 1
-  if (isPerSide(cfg)) v.side = 1
+  if (sd) v.sd = sd
+  else if (isPerSide(cfg)) v.side = 1
   return v
 }
 
 // The set ticked last that the watch could have logged, for its "Fix last set": by the time it
-// was ticked, so it is the one just done also when the exercises were done out of order.
+// was ticked, so it is the one just done also when the exercises were done out of order. Of a
+// left/right row, the side done; the right one when both are, since the left comes first.
 export function lastDone(A) {
   let best = null
   A.entries.forEach((e, idx) => list(e.sets).forEach((s, i) => {
-    if (s.done && Number(s.at) > 0 && watchCanLog(e, i) && (!best || s.at > best.at)) best = { idx, i, at: s.at }
+    if (hasCompletedWork(s) && Number(s.at) > 0 && watchCanLog(e, i) && (!best || s.at > best.at)) {
+      best = { idx, i, at: s.at, sd: isSideSet(s) ? (s.sides.R.done ? 'R' : 'L') : undefined }
+    }
   }))
   return best
 }
@@ -92,21 +109,22 @@ export function watchState(S) {
   const A = liveSession(S)
   if (!A) return { t: 'st', a: 0 }
   const last = lastDone(A)
-  const f = last ? { f: rowView(S, A, last.idx, last.i) } : {}
+  const f = last ? { f: rowView(S, A, last.idx, last.i, last.sd) } : {}
   const at = currentSet(A)
   if (!at) return { t: 'st', a: 2, ...f }
-  const st = { t: 'st', a: 1, ...rowView(S, A, at.idx, at.i) }
-  if (!st.no && !st.wu) st.l = lastTime(S, A.entries[at.idx], st.ek, st.n[0])
+  const st = { t: 'st', a: 1, ...rowView(S, A, at.idx, at.i, at.sd) }
+  if (!st.no && !st.wu) st.l = lastTime(S, A.entries[at.idx], st.ek, st.n[0], st.sd)
   return { ...st, ...f }
 }
 
 // The set in the same place last time, as the card's "Last time" line reads it (the routine's own
 // last session, work sets only), or the last one when there were fewer: [w, r, rating or null].
-// null: never done.
-function lastTime(S, e, ek, n) {
+// null: never done. Of one side, that side's, when it was logged by side then.
+function lastTime(S, e, ek, n, sd) {
   const sets = lastEntryFor(S, e.id, e.rid, kindOfEntry(e))?.sets
   if (!sets?.length) return null
-  const q = sets[Math.min(n, sets.length) - 1]
+  const row = sets[Math.min(n, sets.length) - 1]
+  const q = sd && isSideSet(row) ? row.sides[sd] : row
   const v = ek !== 'none' && q[ek] != null ? q[ek] : null
   return [Number(q.w) || 0, Number(q.r) || 0, v]
 }
@@ -142,16 +160,20 @@ const num = v => typeof v === 'number' && Number.isFinite(v)
 
 const ID = /^[\w-]{1,40}$/
 
-// The row a message names, or why there is none: { reason } or { A, idx, i, e, set }.
+// The row a message names, or why there is none: { reason } or { A, idx, i, sd, e, set }. A
+// left/right row is only ever named with its side, so a row that became one, or stopped being
+// one, on its way is stale.
 function rowOf(S, msg) {
   if (typeof msg.s !== 'string') return { reason: 'bad' }
   const A = liveSession(S)
   if (!A || msg.s.split('|')[0] !== String(A.id || A.start)) return { reason: 'over' }
-  const [, a, , b] = msg.s.split('|')
+  const [, a, , b, , c] = msg.s.split('|')
   const idx = Number(a), i = Number(b)
   const e = A.entries[idx]
-  if (!e?.sets?.[i] || setKey(A, idx, i) !== msg.s) return { reason: 'stale' }
-  return { A, idx, i, e, set: e.sets[i] }
+  const set = e?.sets?.[i]
+  const sd = c === 'L' || c === 'R' ? c : undefined
+  if (!set || !!sd !== isSideSet(set) || sideKey(A, idx, i, sd) !== msg.s) return { reason: 'stale' }
+  return { A, idx, i, sd, e, set }
 }
 
 // The weight, reps and rating in a log or a fix, or null when one of them cannot be.
@@ -185,27 +207,59 @@ export function checkSet(S, msg, handled = []) {
   if (!['log', 'fix', 'undo', 'skip'].includes(t)) return { status: 'ignore' }
   const row = rowOf(S, msg)
   if (row.reason) return no(row.reason)
-  const { idx, i, e, set } = row
+  const { idx, i, sd, e, set } = row
   // A log never lands on a done set, or the phone's toggle would untick it; the others need one.
-  if (t === 'log' || t === 'skip') { if (set.done) return no('done') } else if (!set.done) return no('undone')
+  // A skip takes the whole row, so neither side may be done.
+  if (t === 'skip') { if (hasCompletedWork(set)) return no('done') }
+  else if (t === 'log') { if (doneOf(set, sd)) return no('done') }
+  else if (!doneOf(set, sd)) return no('undone')
   if (!watchCanLog(e, i)) return no('phone')
   if (t === 'skip') {
     if (!isWarmupRow(set)) return no('bad')
     // The phone keeps one row in an exercise (removeRowAt); the watch does not decide otherwise.
     if (e.sets.length <= 1) return no('phone')
-    return { status: 'ok', t, idx, i }
+    return { status: 'ok', t, idx, i, sd }
   }
-  if (t === 'undo') return { status: 'ok', t, idx, i }
+  if (t === 'undo') return { status: 'ok', t, idx, i, sd }
   const v = valuesOf(S, set, msg)
-  return v ? { status: 'ok', t, idx, i, ...v } : no('bad')
+  return v ? { status: 'ok', t, idx, i, sd, ...v } : no('bad')
 }
 
 /** A log from the watch; see checkSet. */
 export const checkLog = (S, msg, handled) => checkSet(S, { ...msg, t: 'log' }, handled)
 
-/** Writes the logged values into a draft of S, the way typing them in the row would. */
-export function writeLog(S, { idx, i, w, r, effort }) {
+// One side's weight, reps and rating, the way typing them in that side would (Workout.jsx setSide).
+function writeSide(e, i, sd, { w, r, effort }, cascade) {
+  if ((Number(e.sets[i].sides[sd].w) || 0) !== w) {
+    e.sets[i] = setSideField(e.sets[i], sd, 'w', w)
+    e.sets[i].sides[sd].weightOrigin = WEIGHT_ORIGIN_MANUAL
+    if (cascade) e.sets = cascadeWeight(e.sets, i, w, sd, e.target?.backoffStep)
+  }
+  e.sets[i] = setSideField(e.sets[i], sd, 'r', r)
+  if (effort) e.sets[i] = setSideField(e.sets[i], sd, effort.f, effort.v)
+}
+
+/**
+ * Writes the logged values into a draft of S, the way typing them in the row would. Of a left
+ * side, the right one that is still to do follows where it was the same as the left: it comes
+ * straight after, and is most often done with the same weight and reps.
+ */
+export function writeLog(S, { idx, i, sd, w, r, effort }) {
   const e = S.active.entries[idx]
+  if (sd) {
+    const was = e.sets[i].sides[sd]
+    const other = e.sets[i].sides.R
+    const follow = sd === 'L' && !other.done
+    const fw = follow && (Number(other.w) || 0) === (Number(was.w) || 0)
+    const fr = follow && (Number(other.r) || 0) === (Number(was.r) || 0)
+    writeSide(e, i, sd, { w, r, effort }, true)
+    if (fw && (Number(e.sets[i].sides.R.w) || 0) !== w) {
+      e.sets[i] = setSideField(e.sets[i], 'R', 'w', w)
+      e.sets = cascadeWeight(e.sets, i, w, 'R', e.target?.backoffStep)
+    }
+    if (fr) e.sets[i] = setSideField(e.sets[i], 'R', 'r', r)
+    return
+  }
   // No weight on a row that has none is not a change: it must not cascade a 0 down.
   if ((Number(e.sets[i].w) || 0) !== w) {
     e.sets[i].w = w
@@ -220,7 +274,8 @@ export function writeLog(S, { idx, i, w, r, effort }) {
 }
 
 /** A fix of a done set: its own values only. The rows below were already filled from the log. */
-export function writeFix(S, { idx, i, w, r, effort }) {
+export function writeFix(S, { idx, i, sd, w, r, effort }) {
+  if (sd) return writeSide(S.active.entries[idx], i, sd, { w, r, effort }, false)
   const set = S.active.entries[idx].sets[i]
   if ((Number(set.w) || 0) !== w) { set.w = w; set.weightOrigin = WEIGHT_ORIGIN_MANUAL }
   set.r = r
@@ -230,14 +285,23 @@ export function writeFix(S, { idx, i, w, r, effort }) {
   }
 }
 
-/** Unticks a set in a draft of S and makes it the one to do next, its rating gone with the tick. */
-export function undoLog(S, idx, i) {
+/**
+ * Unticks a set, or one side of it, in a draft of S and makes it the one to do next, its rating
+ * gone with the tick.
+ */
+export function undoLog(S, idx, i, sd) {
   const A = S.active
   const e = A.entries[idx]
-  const set = e.sets[i]
-  set.done = false
-  delete set.at
-  for (const k of Object.keys(EFFORT)) delete set[EFFORT[k].f]
+  if (sd) {
+    if (e.sets[i].sides[sd].done) e.sets[i] = toggleSide(e.sets[i], sd)
+    for (const k of Object.keys(EFFORT)) e.sets[i] = setSideField(e.sets[i], sd, EFFORT[k].f, null)
+    if (!hasCompletedWork(e.sets[i])) delete e.sets[i].at
+  } else {
+    const set = e.sets[i]
+    set.done = false
+    delete set.at
+    for (const k of Object.keys(EFFORT)) delete set[EFFORT[k].f]
+  }
   delete e.topW
   A.cur = idx
 }
@@ -249,15 +313,18 @@ export function skipWarm(S, idx, i) {
 }
 
 /**
- * Ticks the set in a draft of S when the workout screen is not there to do it (its toggle()).
- * Returns the rest that follows: { stop, rest: { sec, idx, i } | null }.
+ * Ticks the set, or one side of it, in a draft of S when the workout screen is not there to do it
+ * (its toggle()). Returns the rest that follows: { stop, rest: { sec, idx, i } | null }. The first
+ * side of a row has none: the other follows straight away.
  */
-export function tickLog(S, idx, i, now = Date.now()) {
+export function tickLog(S, idx, i, now = Date.now(), sd) {
   const A = S.active
   const e = A.entries[idx]
+  if (sd && !e.sets[i].sides[sd].done) e.sets[i] = toggleSide(e.sets[i], sd)
   const set = e.sets[i]
-  set.done = true
   set.at = now
+  if (sd && !set.done) return { stop: false, rest: null }
+  set.done = true
   delete set.planSec
   if (e.sets.every(x => x.done)) e.topW = bestWeightForEntry(e) || null
 
