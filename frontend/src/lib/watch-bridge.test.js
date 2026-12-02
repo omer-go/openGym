@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const t = vi.hoisted(() => ({ S: null, flush: true, sent: [], hear: null, failSend: false, timer: null, added: [], skipped: 0, resumed: 0, ui: null, gate: null }))
+const t = vi.hoisted(() => ({ S: null, flush: true, sent: [], hear: null, failSend: false, timer: null, added: [], skipped: 0, resumed: 0, ui: null, gate: null, work: null, rests: [] }))
 vi.mock('./mobile.js', () => ({ MOBILE: true, isAndroid: async () => true, onAppActive: () => {} }))
 vi.mock('@capacitor/core', () => ({
   registerPlugin: () => ({
@@ -21,7 +21,7 @@ vi.mock('../store/useStore.js', () => {
 vi.mock('../store/useUI.js', () => ({
   useUI: {
     getState: () => ({
-      timer: t.timer, startRest() {},
+      timer: t.timer, work: t.work, startRest(...a) { t.rests.push(a) }, stopWork() { t.work = null },
       resumeRest() { t.resumed++; const { paused, ...r } = t.timer; t.timer = { ...r, endsAt: Date.now() + r.left * 1000 } },
       stopRest() { t.skipped++; t.timer = null },
       addRest(s) { t.added.push(s); t.timer = { ...t.timer, endsAt: t.timer.endsAt + s * 1000 } }
@@ -49,7 +49,7 @@ describe('watch bridge', () => {
   beforeEach(async () => {
     const kept = {}
     vi.stubGlobal('localStorage', { getItem: k => kept[k] ?? null, setItem: (k, v) => { kept[k] = String(v) } })
-    Object.assign(t, { timer: null, added: [], skipped: 0, resumed: 0, flush: true, failSend: false, hear: null })
+    Object.assign(t, { work: null, rests: [], timer: null, added: [], skipped: 0, resumed: 0, flush: true, failSend: false, hear: null })
     const set = () => ({ w: 60, r: 8, done: false })
     t.S = { unit: 'kg', effort: 'rir', restSec: 90, workouts: [], active: { id: 's1', start: 1, cur: 0, entries: [
       { id: 'c_a', target: { mode: 'reps', sets: 2, reps: 8, weight: 60, inc: 2.5 }, sets: [set(), set()] }
@@ -151,6 +151,25 @@ describe('watch bridge', () => {
       await tell({ t: 'undo', id: 'u-1', s: 's1|0|c_a|0|2|R' })
       expect([row0().sides.L.done, row0().sides.R.done]).toEqual([true, false])
       expect(answers().at(-1)).toMatchObject({ ack: 'u-1', s: 's1|0|c_a|0|2|R' })
+    })
+  })
+
+  describe('timed holds', () => {
+    const hold = side => ({ sec: 30, w: 0, done: false, ...(side ? { side } : {}) })
+    beforeEach(() => { t.S.active.entries[0] = { id: 'c_a', target: { mode: 'time', sets: 2, sec: 30, side: true, bodyweight: true }, sets: [hold('L'), hold('R'), hold('L'), hold('R')] } })
+    const held = (x = {}) => log({ s: 's1|0|c_a|0|4', w: 0, r: 41, e: null, ek: 'none', ...x })
+    it('logs the seconds held, ends the phone hold on that row, and pauses to switch sides', async () => {
+      t.work = { left: 5, total: 30, endsAt: Date.now() + 5000, owner: { idx: 0, i: 0 } }
+      await tell(held())
+      expect(t.S.active.entries[0].sets[0]).toMatchObject({ sec: 41, done: true })
+      expect(t.work).toBe(null)
+      expect(t.rests).toEqual([[10, 0, { forSet: 0, kind: 'switch' }]])
+      expect(answers().at(-1)).toMatchObject({ ack: 'a-1', s: 's1|0|c_a|1|4', sd: 'R', r: 41, tm: 1 })
+    })
+    it('leaves a phone hold on another row running', async () => {
+      t.work = { left: 5, total: 30, endsAt: Date.now() + 5000, owner: { idx: 0, i: 2 } }
+      await tell(held())
+      expect(t.work).not.toBe(null)
     })
   })
 

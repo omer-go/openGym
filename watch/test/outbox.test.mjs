@@ -440,3 +440,69 @@ test('a side is its own set: new values, its name in the status, and only s on t
   assert.deepEqual(r.sent.at(-1), { t: 'fix', k: 'K', id: 'id2', s: L.s, w: 80, r: 8, e: 1, ek: 'rir' })
   assert.deepEqual(statusOf(r.box), ['Fixing 80 × 8 left…', 'wait'])
 })
+
+const HOLD = { ...ST, s: 'ws|1|plank|0|3', x: 'Plank', n: [1, 3], w: 0, ws: 2.5, r: 30, rs: 5, ek: 'none', tm: 1, bw: 1 }
+const holding = () => { const r = rig(); r.box.onMessage(HOLD); r.time += 1000; return r }
+
+test('a hold counts down here and is logged as planned at its end, with a buzz', () => {
+  const r = holding()
+  assert.equal(r.box.log(null), false)              // a hold is started, not ticked
+  r.box.step('r', 1)
+  assert.equal(r.box.r, 35)
+  assert.equal(r.box.startHold(), true)
+  assert.equal(r.box.startHold(), false)
+  assert.equal(r.box.canLog(), false)
+  r.wait(20000)
+  assert.equal(r.box.holdLeft(), 15000)
+  assert.deepEqual(r.logs(), [])
+  r.wait(15000)
+  assert.equal(r.box.hold, null)
+  assert.deepEqual(r.buzzes, ['end'])
+  assert.deepEqual(r.logs(), [{ t: 'log', k: 'K', id: 'id1', s: HOLD.s, w: 0, r: 35, e: null, ek: 'none' }])
+  r.box.onMessage({ ...HOLD, ack: 'id1', s: 'ws|1|plank|1|3' })
+  assert.deepEqual(statusOf(r.box), ['Saved 0:35', 'ok'])
+})
+
+test('done early logs the seconds held so far; cancel logs nothing', () => {
+  const r = holding()
+  r.box.startHold()
+  r.time += 12400
+  assert.equal(r.box.endHold(true), true)
+  assert.equal(r.logs()[0].r, 12)
+  r.box.onMessage({ ...HOLD, ack: 'id1', s: 'ws|1|plank|1|3', w: 5 })
+  r.time += 1000
+  r.box.startHold()
+  r.time += 300
+  r.box.endHold(true)
+  assert.equal(r.logs()[1].r, 1)                    // never 0 seconds
+  r.box.onMessage({ ...HOLD, ack: 'id2', s: 'ws|1|plank|2|3', w: 5, sd: 'L' })
+  assert.equal(statusOf(r.box)[0], 'Saved 5 · 0:01')
+  r.time += 1000
+  r.box.startHold()
+  assert.equal(r.box.endHold(false), true)
+  assert.equal(r.box.hold, null)
+  assert.equal(r.logs().length, 2)
+})
+
+test('a hold the phone ticked meanwhile is dropped, unlogged', () => {
+  const r = holding()
+  r.box.startHold()
+  r.box.onMessage({ ...HOLD, s: 'ws|1|plank|1|3' })
+  assert.equal(r.box.hold, null)
+  r.wait(40000)
+  assert.deepEqual(r.logs(), [])
+})
+
+test('seconds step by 5, from 5 to an hour, in Fix too', () => {
+  const r = holding()
+  for (let i = 0; i < 10; i++) r.box.step('r', -1)
+  assert.equal(r.box.r, 5)
+  r.box.r = 3595; r.box.step('r', 1); r.box.step('r', 1)
+  assert.equal(r.box.r, 3600)
+  r.box.onMessage({ ...HOLD, f: { ...HOLD, r: 40 } })
+  r.box.openFix()
+  r.box.fixStep('r', 1)
+  assert.equal(r.box.fx.r, 45)
+  r.box.sendFix()
+  assert.deepEqual(statusOf(r.box), ['Fixing 0:45…', 'wait'])
+})

@@ -47,6 +47,10 @@ async function send(extra) {
 
 function tick({ idx, i, sd, ...values }) {
   const key = setKey(useStore.getState().S.active, idx, i)
+  // A hold of this row running on the phone too: the watch's time wins. Dropped, not handed back,
+  // or the rest the tick starts would write the phone's seconds over it (useUI.abandonWork).
+  const wk = useUI.getState().work
+  if (values.sec != null && wk?.owner && wk.owner.idx === idx && wk.owner.i === i) useUI.getState().stopWork()
   useStore.getState().update(s => writeLog(s, { idx, i, sd, ...values }), true)
   const A = useStore.getState().S.active
   // The save can join in another copy's changes; tick only the row that was asked for.
@@ -55,7 +59,7 @@ function tick({ idx, i, sd, ...values }) {
   let after = null
   useStore.getState().update(s => { after = tickLog(s, idx, i, undefined, sd) }, true)
   if (after?.stop) useUI.getState().stopRest()
-  if (after?.rest) useUI.getState().startRest(after.rest.sec, idx, { forSet: i })
+  if (after?.rest) useUI.getState().startRest(after.rest.sec, idx, { forSet: i, ...(after.rest.kind ? { kind: after.rest.kind } : {}) })
 }
 
 // Each change, and whether it is there afterwards: the save can join in another copy's changes.

@@ -4,7 +4,7 @@ import { writeFileSync, readFileSync, rmSync } from '@zos/fs'
 import * as display from '@zos/display'
 import { Vibrator, VIBRATOR_SCENE_SHORT_STRONG, VIBRATOR_SCENE_DURATION_LONG } from '@zos/sensor'
 import { createTimer, stopTimer } from '@zos/timer'
-import { SIDE, clock, createOutbox, ratings, statusOf } from '../lib/outbox'
+import { SIDE, clock, createOutbox, ratings, secs, statusOf } from '../lib/outbox'
 import { TYPE_OPEN, TYPE_CLOSE, TYPE_MESSAGE, PHONE_PORT, openFrame, closeFrame, messageFrame, readFrame, utf8Decode, utf8Encode } from '../lib/wire'
 import { DEV } from '../lib/dev'
 
@@ -67,9 +67,10 @@ function buzz(kind) {
 // The page only runs while the screen is on, so a rest keeps it on until it is over.
 let keptFor = ''
 function keepOn() {
-  const left = box.restLeft()
+  const rest = box.restLeft()
+  const left = rest === null ? box.holdLeft() : rest
   const now = left === null ? '' : String(Math.ceil((Date.now() + left) / 5000))
-  const paused = left !== null && box.restInfo().p
+  const paused = rest !== null && box.restInfo().p
   const want = paused ? 'p' : now
   if (want === keptFor) return
   keptFor = want
@@ -151,10 +152,13 @@ const num = v => String(Math.round(v * 100) / 100)
 const sizeFor = (t, big) => t.length <= 4 ? big : Math.round(big * 4 / t.length)
 const muscle = st => MUSCLE[st.g] || null
 const rk = (v, ek) => v == null ? '' : ' @' + (ek === 'rir' ? (v === 0.5 ? '½' : v >= 4 ? '4+' : v) : v)
-const load = (st, w, r) => (w || !st.bw ? num(w) + ' × ' : '') + r + (!w && st.bw ? ' reps' : '')
+// A timed hold is in seconds: 0:45, with any weight before it.
+const load = (st, w, r) => st.tm ? (w ? num(w) + ' · ' : '') + secs(r) : (w || !st.bw ? num(w) + ' × ' : '') + r + (!w && st.bw ? ' reps' : '')
+const rv = (st, r) => st.tm ? secs(r) : String(r)
 const pos = st => (st.wu ? 'Warm-up ' : 'Set ') + st.n[0] + '/' + st.n[1]
 const weightOnly = st => st.bw && !box.w
-const repsUnit = st => st.sd ? '' : st.side ? 'reps, both sides' : weightOnly(st) ? 'reps, bodyweight' : 'reps'
+const repsUnit = st => st.sd ? '' : st.tm ? (st.side ? 'hold, each side' : 'hold') : st.side ? 'reps, both sides' : weightOnly(st) ? 'reps, bodyweight' : 'reps'
+const rUnit = (x, short) => x.tm ? (x.sd ? 'hold ' + SIDE[x.sd] : 'hold') : x.sd ? 'reps ' + SIDE[x.sd] : x.side ? (short ? 'both sides' : 'reps, both sides') : 'reps'
 const weightUnit = st => st.bw ? st.u + ' added' : st.u
 
 function message(title, sub) {
@@ -173,7 +177,7 @@ function nameBlock(st, y, size) {
 function savedText(st, line) {
   const p = box.note.p
   if (p.t === 'undo' || p.t === 'skip') return line
-  return '✓ ' + load(st, p.w, p.r) + rk(p.e, p.ek) + (p.sd ? ' ' + SIDE[p.sd] : '') + (fixesSaved() ? ' · fix' : '')
+  return '✓ ' + load(p.tm ? p : st.tm ? {} : st, p.w, p.r) + rk(p.e, p.ek) + (p.sd ? ' ' + SIDE[p.sd] : '') + (fixesSaved() ? ' · fix' : '')
 }
 const fixesSaved = () => {
   const n = box.note
@@ -233,15 +237,19 @@ function buildSet(st, kind, line) {
     text('', { y: 200, h: 100, color: GRAY, text_style: text_style.WRAP }, 'Log this set on the phone')
     return
   }
-  if (weightOnly(st)) tile('r', 50, 290, String(box.r), repsUnit(st), st.sd)
+  if (weightOnly(st)) tile('r', 50, 290, rv(st, box.r), repsUnit(st), st.sd)
   else {
     tile('w', 50, 142, num(box.w), weightUnit(st))
-    tile('r', 198, 142, String(box.r), repsUnit(st), st.sd)
+    tile('r', 198, 142, rv(st, box.r), repsUnit(st), st.sd)
   }
   actions.lnfix = () => { if (fixesSaved() && box.since() === null) openFix() }
   if (st.wu && !(kind && kind !== 'ok')) {
     button('skipwu', { x: 95, y: 252, w: 200, h: 40, radius: 20, text: 'Skip warm-up', text_size: 24, color: ORANGE }, () => box.skipWarm())
   } else text('ln', { x: 24, y: 252, w: 342, h: 40, color: STATUS[kind] }, lineOf(st, kind, line), 'lnfix')
+  if (st.tm) {
+    button('start', { x: 60, y: 312, w: 270, h: 78, radius: 39, text: 'Start', text_size: 34, color: INK, normal_color: LIME, press_color: 0x7fb31f }, () => { if (box.startHold()) buzz('nudge') })
+    return
+  }
   actions.log = () => box.log(null)
   const marks = ratings(st.ek)
   if (!marks.length) {
@@ -327,6 +335,16 @@ function buildRest(st, kind, line) {
   button('skip', { x: 199, y: 344, w: 120, h: 60, text: 'Skip' }, () => box.skipRest())
 }
 
+// A hold running on the watch: the ring empties, Done logs the seconds held, Cancel nothing.
+function buildHold(st) {
+  buildRing()
+  text('', { x: 40, y: 34, w: 310, h: 36, color: GRAY }, 'Holding' + (st.sd ? ' · ' + SIDE[st.sd] : '') + ' · ' + secs(box.hold.T / 1000))
+  text('hl', { y: 80, h: 110, text_size: 100 }, clock(box.holdLeft()))
+  text('', { x: 40, y: 200, w: 310, h: 70, text_size: 26, text_style: text_style.WRAP }, st.x)
+  button('hcancel', { x: 60, y: 300, w: 120, h: 70, radius: 35, text: 'Cancel', text_size: 26 }, () => box.endHold(false))
+  button('hdone', { x: 190, y: 300, w: 140, h: 70, radius: 35, text: 'Done', text_size: 32, color: INK, normal_color: LIME, press_color: 0x7fb31f }, () => box.endHold(true))
+}
+
 function nextCard(st) {
   const m = muscle(st)
   const y = 172, h = 160
@@ -351,7 +369,7 @@ function pmRow(f, y, value, unit) {
 function buildAdj(st) {
   text('', { x: 30, y: 30, w: 330, h: 40, text_size: 26, text_style: text_style.ELLIPSIS }, st.x)
   if (!weightOnly(st)) pmRow('w', 86, num(box.w), weightUnit(st))
-  pmRow('r', weightOnly(st) ? 140 : 196, String(box.r), st.sd ? 'reps ' + SIDE[st.sd] : st.side ? 'both sides' : 'reps')
+  pmRow('r', weightOnly(st) ? 140 : 196, rv(st, box.r), rUnit(st, true))
   button('ok', { x: 60, y: 326, w: 270, h: 78, radius: 39, text: 'OK', text_size: 34, color: INK, normal_color: LIME, press_color: 0x7fb31f }, () => { view = 'main' })
 }
 
@@ -381,7 +399,7 @@ function buildFix() {
   if (m) rect({ x: 30, y: 31, w: 14, h: 14, radius: 7 }, m[1])
   text('', { x: m ? 50 : 30, y: 18, w: m ? 310 : 330, h: 40, text_size: 22, align_h: m ? align.LEFT : align.CENTER_H, text_style: text_style.ELLIPSIS }, label)
   if (!fixWeightOnly(x)) fixRow('w', 64, num(x.w), x.bw ? x.u + ' added' : x.u)
-  fixRow('r', fixWeightOnly(x) ? 100 : 136, String(x.r), x.sd ? 'reps ' + SIDE[x.sd] : x.side ? 'reps, both sides' : 'reps')
+  fixRow('r', fixWeightOnly(x) ? 100 : 136, rv(x, x.r), rUnit(x))
   ratings(x.ek).forEach(([lbl, v], n) => {
     const bx = 38 + (n % 3) * 107, by = 210 + Math.floor(n / 3) * 62, c = RATING[n], on = x.e === v
     button('fe' + n, {
@@ -397,6 +415,7 @@ function build(st, kind, line) {
   ring = null
   if (!st) return message('openGym', 'Waiting for the phone')
   if (st.a === 0) return message('No workout', 'Start one in openGym on the phone')
+  if (box.hold) return buildHold(st)
   if (st.a === 1 && view === 'adj' && !st.no) return buildAdj(st)
   if (view === 'fix' && box.fx) return buildFix()
   if (view === 'menu') return buildMenu(st)
@@ -410,7 +429,7 @@ function build(st, kind, line) {
 }
 
 // What the buttons and fixed texts depend on. The values and some lines change in place.
-const shape = (st, more) => JSON.stringify([st && [st.a, st.s, st.x, st.n, st.p, st.no, st.ek, st.e, st.u, st.bw, st.side, st.sd, st.wu, st.g, st.l, st.f && st.f.s], more])
+const shape = (st, more) => JSON.stringify([st && [st.a, st.s, st.x, st.n, st.p, st.no, st.ek, st.e, st.u, st.bw, st.side, st.sd, st.wu, st.g, st.l, st.tm, st.f && st.f.s], more])
 
 function draw() {
   const st = box.st
@@ -424,7 +443,7 @@ function draw() {
   const left = box.restLeft()
   const r = left === null ? null : box.restInfo()
   const saved = box.note && box.note.t === 'saved' ? box.note.p.id : null
-  const now = shape(st, [view, kind, saved, box.quiet, !!r, r && r.p, r && r.sw, st && weightOnly(st), box.fx && box.fx.e, box.canFix()])
+  const now = shape(st, [view, kind, saved, box.quiet, !!r, r && r.p, r && r.sw, st && weightOnly(st), box.fx && box.fx.e, box.canFix(), !!box.hold])
   if (now !== drawn) {
     drawn = now
     widgets.forEach(w => deleteWidget(w))
@@ -435,15 +454,19 @@ function draw() {
   }
   if (view === 'fix' && box.fx) {
     set('fw', num(box.fx.w))
-    set('fr', String(box.fx.r))
+    set('fr', rv(box.fx, box.fx.r))
   }
   if (st && st.a === 1 && !st.no) {
     set('w', num(box.w))
-    set('r', String(box.r))
+    set('r', rv(st, box.r))
     set('nx', nextText(st))
     set('ln', lineOf(st, kind, line))
   }
-  if (left === null) set('ot', overText())
+  if (box.hold) {
+    const hl = box.holdLeft()
+    set('hl', clock(hl))
+    drawRing(hl / box.hold.T)
+  } else if (left === null) set('ot', overText())
   else {
     set('left', clock(left))
     const T = r.T || left

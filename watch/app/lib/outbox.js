@@ -11,7 +11,11 @@ const NUDGE_MS = 10000
 const LATE_MS = 5000       // an end this long ago is not worth a buzz
 const NEAR_MS = 3000       // the phone's end can come this much before ours
 
+const HOLD_MAX = 3600      // seconds, as the phone takes them
+
 const round = v => Math.round(v * 100) / 100
+// Reps, or the seconds of a hold.
+const stepR = (r, dir, x) => x.tm ? Math.min(HOLD_MAX, Math.max(x.rs || 5, r + dir * (x.rs || 5))) : Math.min(999, Math.max(0, r + dir * (x.rs || 1)))
 const num = v => typeof v === 'number' && isFinite(v)
 
 // What a pending change is: log a set, fix the last one, undo it, skip a warm-up.
@@ -36,7 +40,8 @@ export function createOutbox(io, saved) {
     pending: readPending(saved),
     note: null,      // { t: 'saved' | 'rej' | 'full', reason, p }
     quiet: false,
-    fx: null         // the last set as Fix shows it, with the values being changed
+    fx: null,        // the last set as Fix shows it, with the values being changed
+    hold: null       // a timed hold running: { s, T, end }, in ms; only on the watch until logged
   }
   let k = null
   let rest = null    // { id, end, left when paused, T, p, sw, nudged, over }
@@ -179,6 +184,7 @@ export function createOutbox(io, saved) {
   function take(st) {
     const old = box.st
     box.st = st
+    if (box.hold && (st.a !== 1 || st.s !== box.hold.s)) box.hold = null   // done or changed on the phone
     if (st.a !== 1 || st.no) return
     const same = old && old.a === 1 && old.s === st.s
     if (!same) shownAt = io.now()
@@ -218,14 +224,14 @@ export function createOutbox(io, saved) {
     if (box.pending && newKey) sendPending()
   }
 
-  box.canLog = () => !!box.st && box.st.a === 1 && !box.st.no && !box.pending &&
+  box.canLog = () => !!box.st && box.st.a === 1 && !box.st.no && !box.pending && !box.hold &&
     box.restLeft() === null && io.now() - shownAt >= GUARD_MS
 
   box.step = (f, dir) => {
     const st = box.st
     if (!st || st.a !== 1 || st.no || box.pending) return
     if (f === 'w') box.w = Math.min(2000, Math.max(0, round(box.w + dir * (st.ws || 1))))
-    else box.r = Math.min(999, Math.max(0, box.r + dir * (st.rs || 1)))
+    else box.r = stepR(box.r, dir, st)
   }
 
   // Kept in the file first, then sent until the phone answers.
@@ -242,11 +248,33 @@ export function createOutbox(io, saved) {
 
   /** Logs the set on the screen. e: the rating, or null to log without one. */
   box.log = e => {
-    if (!box.canLog()) return false
+    if (!box.canLog() || box.st.tm) return false
+    return logNow(box.r, e)
+  }
+  function logNow(r, e) {
     const st = box.st
-    if (!queue({ t: 'log', s: st.s, w: box.w, r: box.r, e: e == null ? null : e, ek: st.ek, x: st.x, n: st.n, sd: st.sd })) return false
+    if (!queue({ t: 'log', s: st.s, w: box.w, r: r, e: e == null ? null : e, ek: st.ek, x: st.x, n: st.n, sd: st.sd, tm: st.tm })) return false
     since = 0
     return true
+  }
+
+  /** Starts the hold on the screen, for the seconds shown. It runs here; the phone hears of it once it is logged. */
+  box.startHold = () => {
+    if (!box.canLog() || !box.st.tm || box.hold || !(box.r > 0)) return false
+    box.hold = { s: box.st.s, T: box.r * 1000, end: io.now() + box.r * 1000 }
+    return true
+  }
+  /** Milliseconds left of the hold, or null when there is none. */
+  box.holdLeft = () => (box.hold ? Math.max(0, box.hold.end - io.now()) : null)
+  /** Ends the hold. Logged with the seconds held so far, or thrown away. */
+  box.endHold = keep => {
+    const h = box.hold
+    if (!h) return false
+    box.hold = null
+    if (!keep) return true
+    if (box.pending || !box.st || box.st.a !== 1 || box.st.s !== h.s) return false
+    const held = Math.min(h.T, h.T - (h.end - io.now()))
+    return logNow(Math.max(1, Math.round(held / 1000)), null)
   }
 
   /** Skips the warm-up on the screen. */
@@ -256,7 +284,7 @@ export function createOutbox(io, saved) {
   }
 
   /** Whether there is a last set to fix, and nothing else on its way. */
-  box.canFix = () => !!box.st && !!box.st.f && box.st.a !== 0 && !box.pending
+  box.canFix = () => !!box.st && !!box.st.f && box.st.a !== 0 && !box.pending && !box.hold
 
   /** Opens Fix with the last set's values. */
   box.openFix = () => {
@@ -270,7 +298,7 @@ export function createOutbox(io, saved) {
     const x = box.fx
     if (!x) return
     if (f === 'w') x.w = Math.min(2000, Math.max(0, round(x.w + dir * (x.ws || 1))))
-    else x.r = Math.min(999, Math.max(0, x.r + dir * (x.rs || 1)))
+    else x.r = stepR(x.r, dir, x)
   }
   /** A rating tap in Fix: picks it, or takes it away when it was picked. */
   box.fixRate = v => { if (box.fx) box.fx.e = box.fx.e === v ? null : v }
@@ -285,7 +313,7 @@ export function createOutbox(io, saved) {
     const f = box.st.f
     box.fx = null
     if (x.w === f.w && x.r === f.r && x.e === f.e) return true
-    return queue({ t: 'fix', s: x.s, w: x.w, r: x.r, e: x.e, ek: x.ek, x: x.x, n: x.n, sd: x.sd })
+    return queue({ t: 'fix', s: x.s, w: x.w, r: x.r, e: x.e, ek: x.ek, x: x.x, n: x.n, sd: x.sd, tm: x.tm })
   }
 
   /** Unticks the last set on the phone. */
@@ -299,6 +327,8 @@ export function createOutbox(io, saved) {
   /** Every second or so while the app is on. */
   box.tick = () => {
     tickRest()
+    // Held to the end: logged as planned.
+    if (box.hold && box.holdLeft() === 0) { io.buzz('end'); box.endHold(true) }
     const now = io.now()
     const due = box.pending || !box.st ? RETRY[Math.min(tries, RETRY.length - 1)] : REFRESH_MS
     if (now - askedAt >= due) {
@@ -328,7 +358,9 @@ export const REASONS = {
 }
 
 export const SIDE = { L: 'left', R: 'right' }
-const short = p => (p.w ? p.w + ' × ' + p.r : p.r + ' reps') + (p.sd ? ' ' + SIDE[p.sd] : '')
+/** 42 → 0:42, the seconds of a hold. */
+export const secs = s => clock(s * 1000)
+const short = p => (p.tm ? (p.w ? p.w + ' · ' : '') + secs(p.r) : p.w ? p.w + ' × ' + p.r : p.r + ' reps') + (p.sd ? ' ' + SIDE[p.sd] : '')
 const DOING = { log: p => 'Saving ' + short(p) + '…', fix: p => 'Fixing ' + short(p) + '…', undo: () => 'Undoing…', skip: () => 'Skipping…' }
 const DONE = { log: p => 'Saved ' + short(p), fix: p => 'Fixed ' + short(p), undo: () => 'Undone', skip: () => 'Warm-up skipped' }
 

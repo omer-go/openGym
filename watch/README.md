@@ -45,7 +45,8 @@ and `WATCH_SERIAL` (the phone's adb serial):
 Change screen with `w±`/`r±` and `ok`, `menu` opens the menu with `back`, `norir` and `fix`,
 `skipwu` skips a warm-up, and on the rest screen `more` (+15 s), `go` (Resume) and `skip`. `fix`
 opens Fix (also from the "✓ … · fix" line, `lnfix` on the set screen), with `fw±`/`fr±`,
-`fe0`…`fe5`, `undo` and `fixok`. A release build ignores it.
+`fe0`…`fe5`, `undo` and `fixok`. For a timed hold, `start` starts it, then `hdone` or `hcancel`.
+A release build ignores it.
 
 ## Messages
 
@@ -72,7 +73,8 @@ are done. With `a` 1:
 | `x` | exercise name |
 | `n` | [set, of], warm-ups counted apart; `wu` 1 for a warm-up |
 | `p` | [exercise, of] |
-| `no` | 1: log this one on the phone. The fields below are then left out |
+| `no` | 1: log this one on the phone (drop sets, rest-pause, stretches, cardio). The fields below are then left out |
+| `tm` | 1: a timed hold. `r` is then seconds (to hold, or held), `rs` 5, `ek` `none` |
 | `w`, `ws` | weight and its step |
 | `r`, `rs` | reps and their step; `side` 1: both sides together, in one number |
 | `ek`, `e` | `rir`, `rpe` or `none`, and the rating already there |
@@ -127,6 +129,16 @@ On devices: build with `--dev`, `watch.py install` it, rebuild and `adb install 
 when its side changed. Installing either closes it: open openGym on the phone (the workout is
 kept) and the app on the watch again. Then drive the watch with `watch.py act` and look with
 `watch.py shot`; `adb logcat` shows the phone's notifications. Install the release build last.
+
+## Timed holds
+
+A hold (a plank, a side plank) runs on the watch: **Start** counts down from the seconds shown,
+with the ring emptying and the screen kept on, and the phone hears nothing until it ends. At the
+end the watch buzzes and logs the seconds planned; **Done** before that logs the seconds held so
+far, **Cancel** logs nothing. It is then logged like any set, with `r` the seconds. A hold the
+phone runs on the same row is stopped when the watch's is logged. A hold by side is a row per side,
+Left then Right, with a 10-second pause to switch between them (`rt` with `sw`), and the rest once
+both are done. Stretches count up rather than down and stay on the phone, as does cardio.
 
 ## When a set counts as saved
 

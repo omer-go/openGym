@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { EXIDX } from './exercises.js'
 import { checkLog, checkRest, checkSet, currentSet, doneOf, restState, setKey, sideKey, skipWarm, tickLog, undoLog, watchState, writeFix, writeLog } from './watch-link.js'
 
 const row = (x = {}) => ({ w: 60, r: 8, done: false, ...x })
@@ -31,7 +32,9 @@ describe('watchState', () => {
   it('leaves rows it cannot log to the phone', () => {
     const rows = [row({ type: 'dropset' }), row({ type: 'restpause' }), row({ side: 'L' })]
     for (const r of rows) expect(watchState(state([entry([r])])).no).toBe(1)
-    expect(watchState(state([entry([{ sec: 30, done: false }], { target: { mode: 'time' } })])).no).toBe(1)
+    const stretch = Object.values(EXIDX).find(e => e.n === 'across chest shoulder stretch').id
+    expect(watchState(state([entry([{ sec: 30, done: false }], { id: stretch, target: { mode: 'time' } })])).no).toBe(1)
+    expect(watchState(state([entry([{ min: 20, done: false }], { target: { mode: 'cardio' } })])).no).toBe(1)
   })
   it('names the muscle group of an exercise that has one', () => {
     expect(watchState(state([entry([row()], { id: '1029' })])).g).toBe('chest')
@@ -295,5 +298,78 @@ describe('left and right', () => {
     expect(checkSet(S, { ...msg(S, 'log'), s: 's1|0|c_a|0|2' }).reason).toBe('stale')
     const P = one()
     expect(checkSet(P, { ...msg(P, 'log'), s: 's1|0|c_a|0|2|L' }).reason).toBe('stale')
+  })
+})
+
+describe('timed holds', () => {
+  const hold = (x = {}) => ({ sec: 30, w: 0, done: false, ...x })
+  const plank = (rows, x = {}) => state([entry(rows, { target: { mode: 'time', sets: rows.length, sec: 30, bodyweight: true, ...x } })])
+  const msg = (S, i, x = {}) => ({ t: 'log', id: 'h-1', s: setKey(S.active, 0, i), w: 0, r: 30, e: null, ek: 'none', ...x })
+  it('shows the seconds to hold, in steps of 5, with no rating', () => {
+    const S = plank([hold(), hold()])
+    expect(watchState(S)).toMatchObject({ a: 1, tm: 1, r: 30, rs: 5, ek: 'none', e: null, bw: 1, n: [1, 2] })
+    S.active.entries[0].sets[0].planSec = 45
+    S.active.entries[0].sets[0].sec = 3
+    expect(watchState(S).r).toBe(45)          // a hold cut short keeps its plan
+    S.active.entries[0].sets = [hold({ sec: 0 })]
+    expect(watchState(S).r).toBe(45)
+  })
+  it('says how long it was held last time', () => {
+    const S = plank([hold(), hold()])
+    S.workouts = [{ id: 'w1', d: '2026-11-20', entries: [{ id: 'c_a', sets: [hold({ sec: 40, w: 5, done: true }), hold({ sec: 35, done: true })] }] }]
+    expect(watchState(S).l).toEqual([5, 40, null])
+    S.active.entries[0].sets[0].done = true
+    expect(watchState(S).l).toEqual([0, 35, null])
+  })
+  it('logs the seconds held, and the plan put aside goes', () => {
+    const S = plank([hold({ planSec: 45, sec: 3 }), hold()])
+    const v = checkSet(S, msg(S, 0, { r: 42, w: 5 }))
+    expect(v).toMatchObject({ status: 'ok', sec: 42, w: 5 })
+    writeLog(S, v)
+    expect(tickLog(S, 0, 0, 5).rest).toMatchObject({ sec: 90 })
+    const rows = S.active.entries[0].sets
+    expect(rows[0]).toMatchObject({ sec: 42, w: 5, done: true })
+    expect('planSec' in rows[0]).toBe(false)
+    expect(rows[1].w).toBe(5)
+    expect(watchState(S).f).toMatchObject({ tm: 1, r: 42, w: 5 })
+  })
+  it('refuses a hold that cannot be, or with a rating', () => {
+    const S = plank([hold()])
+    for (const x of [{ r: 0 }, { r: 3601 }, { r: 2.5 }, { e: 2, ek: 'rir' }]) expect(checkSet(S, msg(S, 0, x)).reason).toBe('bad')
+    expect(checkSet(S, msg(S, 0, { r: 1200 })).status).toBe('ok')
+  })
+  it('fixes the seconds of a done hold', () => {
+    const S = plank([hold({ done: true, at: 5 }), hold()])
+    writeFix(S, checkSet(S, msg(S, 0, { t: 'fix', r: 25, w: 2.5 })))
+    expect(S.active.entries[0].sets.map(r => [r.sec, r.w])).toEqual([[25, 2.5], [30, 0]])
+  })
+  describe('by side', () => {
+    const sides = (x = {}) => [hold({ side: 'L', ...x }), hold({ side: 'R', ...x }), hold({ side: 'L' }), hold({ side: 'R' })]
+    const S4 = rows => plank(rows || sides(), { side: true, sets: 2 })
+    it('shows each side as its own row, counted as one set', () => {
+      const S = S4()
+      expect(watchState(S)).toMatchObject({ s: 's1|0|c_a|0|4', sd: 'L', n: [1, 2] })
+      expect(watchState(S).side).toBe(undefined)
+      S.active.entries[0].sets[0].done = true
+      expect(watchState(S)).toMatchObject({ s: 's1|0|c_a|1|4', sd: 'R', n: [1, 2] })
+      S.active.entries[0].sets[1].done = true
+      expect(watchState(S)).toMatchObject({ sd: 'L', n: [2, 2] })
+    })
+    it('pauses to switch sides, then rests', () => {
+      const S = S4()
+      writeLog(S, checkSet(S, msg(S, 0, { r: 40 })))
+      expect(tickLog(S, 0, 0, 5)).toEqual({ stop: false, rest: { sec: 10, idx: 0, i: 0, kind: 'switch' } })
+      expect(S.active.entries[0].sets[1].sec).toBe(40)    // Right starts where Left ended
+      writeLog(S, checkSet(S, msg(S, 1, { r: 35 })))
+      expect(tickLog(S, 0, 1, 9).rest).toEqual({ sec: 90, idx: 0, i: 1 })
+      S.restSec = 0
+      writeLog(S, checkSet(S, msg(S, 2)))
+      expect(tickLog(S, 0, 2, 12).rest?.kind).toBe(undefined)   // no rest, no pause to switch
+    })
+    it('leaves Right alone once it was changed', () => {
+      const S = S4([hold({ side: 'L' }), hold({ side: 'R', sec: 20 })])
+      writeLog(S, checkSet(S, msg(S, 0, { r: 40 })))
+      expect(S.active.entries[0].sets[1].sec).toBe(20)
+    })
   })
 })
