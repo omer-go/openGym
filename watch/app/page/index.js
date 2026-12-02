@@ -184,9 +184,9 @@ function header(st) {
   if (box.quiet) rect({ x: 36, y: y + 15, w: 14, h: 14, radius: 7 }, ORANGE)
   text('', { x: 54, y: y, w: 70, h: 44, color: GRAY, align_h: align.LEFT }, st.p[0] + '/' + st.p[1], 'menu')
   text('', { x: 122, y: y, w: 140, h: 44, color: st.wu ? ORANGE : W, align_h: align.LEFT }, pos(st), 'menu')
-  text('ot', { x: 232, y: y, w: 74, h: 44, color: ORANGE, align_h: align.RIGHT }, overText(), 'menu')
-  button('menu', { x: 306, y: y, w: 50, h: 44, text: '', normal_color: 0x000000, press_color: DARK, radius: 12 }, () => { view = 'menu' })
-  for (let i = 0; i < 3; i++) rect({ x: 320, y: y + 12 + i * 8, w: 22, h: 3, radius: 1 }, GRAY)
+  text('ot', { x: 226, y: y, w: 74, h: 44, color: ORANGE, align_h: align.RIGHT }, overText(), 'menu')
+  button('menu', { x: 302, y: y + 2, w: 40, h: 40, text: '', normal_color: 0x000000, press_color: DARK, radius: 12 }, () => { view = 'menu' })
+  for (let i = 0; i < 3; i++) tappable(rect({ x: 311, y: y + 12 + i * 8, w: 22, h: 3, radius: 1 }, GRAY), 'menu')
 }
 
 const overText = () => { const s = box.since(); return s === null ? '' : '+' + clock(s * 1000) }
@@ -204,11 +204,8 @@ function tile(f, x, w, value, unit) {
 }
 
 function buildSet(st, kind, line) {
-  buildSetBody(st, kind, line)
+  // Underneath: drawn on top, the frame would take every tap on the screen.
   frame(st)
-}
-
-function buildSetBody(st, kind, line) {
   header(st)
   nameBlock(st, 58, 28)
   if (st.no) {
