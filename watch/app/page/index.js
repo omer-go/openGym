@@ -297,8 +297,17 @@ function frame(st) {
   if (m) add(widget.STROKE_RECT, { x: 3, y: 3, w: 384, h: 444, radius: 81, line_width: 6, color: m[1] })
 }
 
+// The ± screen belongs to the set on the screen: viewFor says which, or draw() takes it for a
+// screen left behind and goes back to the set at once.
+function openAdj() {
+  const st = box.st
+  if (!st || st.a !== 1 || st.no) return
+  view = 'adj'
+  viewFor = st.s
+}
+
 function tile(f, x, w, value, unit, sd) {
-  button(f === 'w' ? 'tw' : 'tr', { x: x, y: 158, w: w, h: 90, text: '' }, () => { view = 'adj' })
+  button(f === 'w' ? 'tw' : 'tr', { x: x, y: 158, w: w, h: 90, text: '' }, () => { openAdj() })
   text(f, { x: x, y: 162, w: w, h: 56, text_size: sizeFor(value, 50) }, value, 'adj')
   if (sd && box.canSwitch()) {
     // Either side may go first: L | R, the one on the screen lit, and a tap on it switches.
@@ -316,7 +325,7 @@ function tile(f, x, w, value, unit, sd) {
     tappable(rect({ x: x + (w - pw) / 2, y: 217, w: pw, h: 26, radius: 13 }, LIME), 'adj')
     text('', { x: x, y: 216, w: w, h: 28, text_size: 20, color: INK }, SIDE[sd].toUpperCase(), 'adj')
   } else text(f + 'u', { x: x, y: 216, w: w, h: 28, text_size: 22, color: GRAY }, unit, 'adj')
-  actions.adj = () => { view = 'adj' }
+  actions.adj = () => { openAdj() }
 }
 
 function buildSet(st, kind, line) {
@@ -441,7 +450,7 @@ function nextCard(st) {
   const y = 172, h = 160
   if (m) add(widget.STROKE_RECT, { x: 40, y: y, w: 310, h: h, radius: 24, line_width: 3, color: m[1] })
   const go = st.no ? null : 'adj'
-  button(go || 'card', { x: 43, y: y + 3, w: 304, h: h - 6, radius: 21, text: '' }, () => { if (go) view = 'adj' })
+  button(go || 'card', { x: 43, y: y + 3, w: 304, h: h - 6, radius: 21, text: '' }, () => { if (go) openAdj() })
   // Looked at, it is not what comes next: what the phone does next is not up to the watch.
   text('', { x: 50, y: y + 8, w: 290, h: 30, color: GRAY }, (box.lk ? '' : 'Next · ') + st.p[0] + '/' + st.p[1] + ' · ' + pos(st), go)
   text('', { x: 50, y: y + 38, w: 290, h: 62, text_size: 26, text_style: text_style.WRAP }, st.x, go)
