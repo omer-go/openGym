@@ -21,8 +21,32 @@ let openedAt = 0
 let timer = null
 let anim = null      // the how-to playing
 
+// Messages to the phone go one at a time, a little apart: a second one sent right behind another
+// was lost (a log or a move behind a --dev report reached the phone only when sent again, 4 s
+// later). One that does not go out is tried again, a few times.
+const GAP_MS = 120
+const outQ = []
+let lastOut = 0
+let outTimer = null
+function pump() {
+  while (outQ.length && !outTimer) {
+    const wait = lastOut + GAP_MS - Date.now()
+    if (wait > 0) {
+      outTimer = createTimer(wait, 0, () => { stopTimer(outTimer); outTimer = null; pump() })
+      return
+    }
+    const o = outQ[0]
+    let ok = false
+    try { ok = ble.send(o.buf, o.buf.byteLength) } catch (e) { ok = false }
+    lastOut = Date.now()
+    if (ok || ++o.tries >= 3) outQ.shift()
+  }
+}
 function transmit(buf) {
-  try { return ble.send(buf, buf.byteLength) } catch (e) { return false }
+  if (outQ.length >= 20) outQ.shift()
+  outQ.push({ buf: buf, tries: 0 })
+  pump()
+  return true
 }
 
 function sendOpen() {
@@ -391,7 +415,8 @@ function nextCard(st) {
   if (m) add(widget.STROKE_RECT, { x: 40, y: y, w: 310, h: h, radius: 24, line_width: 3, color: m[1] })
   const go = st.no ? null : 'adj'
   button(go || 'card', { x: 43, y: y + 3, w: 304, h: h - 6, radius: 21, text: '' }, () => { if (go) view = 'adj' })
-  text('', { x: 50, y: y + 8, w: 290, h: 30, color: GRAY }, 'Next · ' + st.p[0] + '/' + st.p[1] + ' · ' + pos(st), go)
+  // Looked at, it is not what comes next: what the phone does next is not up to the watch.
+  text('', { x: 50, y: y + 8, w: 290, h: 30, color: GRAY }, (box.lk ? '' : 'Next · ') + st.p[0] + '/' + st.p[1] + ' · ' + pos(st), go)
   text('', { x: 50, y: y + 38, w: 290, h: 62, text_size: 26, text_style: text_style.WRAP }, st.x, go)
   if (m) text('', { x: 50, y: y + 100, w: 290, h: 24, text_size: 22, color: m[1] }, m[0], go)
   text('nx', { x: 50, y: y + 124, w: 290, h: 30, text_size: 26, color: LIME }, nextText(st), go)
@@ -472,7 +497,7 @@ const dotOf = g => MUSCLE[g] ? MUSCLE[g][1] : null
 // The exercises: muscle dot, name, sets done of all. Tap one to go there.
 function buildList(st) {
   const ls = st.ls || []
-  const cur = st.a === 1 ? st.p[0] - 1 : -1
+  const cur = box.current()
   let y = 40
   button('back', { x: 40, y: y, w: 310, h: 66, text: '‹ Back' }, () => { view = 'main' })
   y += 74
@@ -493,9 +518,10 @@ function pick(i) {
   const ls = box.st.ls
   if (!ls || !ls[i]) return
   if (ls[i][5]) {
-    if (!(box.st.a === 1 && box.st.p[0] - 1 === i)) box.go(i)
+    box.look(i)
     view = 'main'
   } else {
+    box.look(null)
     exdI = i
     view = 'exd'
   }
@@ -671,6 +697,11 @@ function build(st, kind, line) {
   if (!st) return message('openGym', 'Waiting for the phone')
   if (st.a === 0) return st.td ? buildStart(st) : buildWait()
   if (box.hold) return buildHold(st)
+  if (view === 'main' && box.looking()) {
+    const x = st.ls && st.ls[box.lk.i]
+    if (box.lk.pv && box.lk.pv.a === 2) { exdI = box.lk.i; return buildExd(st) }
+    return message(x ? x[0] : '', 'Getting its next set…')
+  }
   if (st.a === 1 && view === 'adj' && !st.no) return buildAdj(st)
   if (view === 'fix' && box.fx) return buildFix()
   if (view === 'menu') return buildMenu(st)
@@ -684,7 +715,8 @@ function build(st, kind, line) {
 }
 
 // What the buttons and fixed texts depend on. The values and some lines change in place.
-const shape = (st, more) => JSON.stringify([st && [st.a, st.s, st.x, st.n, st.p, st.no, st.ek, st.e, st.u, st.bw, st.side, st.sd, st.wu, st.g, st.l, st.tm, st.f && st.f.s, st.cb, st.td, st.ls], more])
+const shape = (st, more) => JSON.stringify([st && [st.a, st.s, st.x, st.n, st.p, st.no, st.ek, st.e, st.u, st.bw, st.side, st.sd, st.wu, st.g, st.l, st.tm, st.f && st.f.s, st.cb, st.td, st.ls], more,
+  box.lk && [box.lk.i, !!box.lk.pv]])
 
 // Which sub-screens belong to what: the set (Change), the set being fixed (Fix), or the workout.
 const SET_BOUND = ['adj']
@@ -747,17 +779,19 @@ function swipe(d) {
   const ls = st && st.ls
   if (!ls || box.pending) return
   const units = ls.map((x, i) => i).filter(i => ls[i][4] === i)
-  const from = view === 'exd' ? exdI : view === 'pic' ? picI : st.a === 1 ? st.p[0] - 1 : ls.length - 1
+  const from = view === 'exd' ? exdI : view === 'pic' ? picI : box.lk ? box.lk.i : st.a === 1 ? st.p[0] - 1 : ls.length - 1
   const k = units.indexOf(ls[from] ? ls[from][4] : 0) + d
   if (k < 0 || k >= units.length) { buzz('tick'); return }
   const members = ls.map((x, i) => i).filter(i => ls[i][4] === units[k])
   const open = members.filter(i => ls[i][5])
   const to = open.length ? open[0] : members[0]
   const onPic = view === 'pic'
+  // Only looks: the phone's current exercise changes once a set of this one is logged.
   if (open.length) {
-    box.go(to)
+    box.look(to)
     if (!onPic) view = 'main'
   } else {
+    box.look(null)
     exdI = to
     if (!onPic) view = 'exd'
   }
@@ -776,7 +810,7 @@ function gesture(g) {
   if (g === GESTURE_UP && (view === 'main' || view === 'exd') && box.st && box.st.a && box.st.ls && !box.hold && !box.sum &&
     (view === 'exd' || box.st.a === 1)) {
     picFrom = view
-    picI = view === 'exd' ? exdI : box.st.p[0] - 1
+    picI = view === 'exd' ? exdI : box.lk ? box.lk.i : box.st.p[0] - 1
     view = 'pic'
     draw()
     return true
@@ -854,11 +888,13 @@ Page({
   onDestroy() {
     report({ page: 'close' })
     if (timer) stopTimer(timer)
+    if (outTimer) stopTimer(outTimer)
     stopAnim()
     stopRepeat()
     try { offGesture() } catch (e) { /* none */ }
     try { if (vibrator) vibrator.stop() } catch (e) { /* nothing to stop */ }
-    if (sidePort) transmit(closeFrame(sidePort))
+    // At once: the link is closed right after.
+    if (sidePort) try { const c = closeFrame(sidePort); ble.send(c, c.byteLength) } catch (e) { /* closed anyway */ }
     ble.removeListener()
     ble.disConnect()
   }

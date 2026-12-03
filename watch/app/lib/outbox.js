@@ -46,8 +46,10 @@ export function createOutbox(io, saved) {
     fxFrom: null,    // that set as the phone had it
     hold: null,      // a timed hold running: { s, T, end }, in ms; only on the watch until logged
     older: null,     // the sets done, latest first, as the phone sent them for Older sets
-    sum: null        // the workout just finished from here: { n } sets
+    sum: null,       // the workout just finished from here: { n } sets
+    lk: null         // looking at another exercise than the phone's current one: { i, x, pv, at, logged }
   }
+  let live = null    // what the phone sent last; box.st is it, or the set of the exercise looked at
   let k = null
   let rest = null    // { id, end, left when paused, T, p, sw, nudged, over }
   let out = null     // the rest command on its way: { id, r, a, x when it resumes }
@@ -199,6 +201,52 @@ export function createOutbox(io, saved) {
     if (!same || old.w !== st.w || old.r !== st.r) { box.w = st.w; box.r = st.r }
   }
 
+  // Looking through the exercises changes nothing on the phone. The set screen shows the next set
+  // of the exercise looked at, as the phone sends it (`pv`), with the workout's own fields; a set
+  // logged from it makes that exercise the current one on the phone, and the watch follows again.
+  const keyOf = (st, i) => st && st.ls && st.ls[i] ? st.ss + '|' + i + '|' + st.ls[i][7] : null
+  const SHARED = ['t', 'ss', 'ls', 'f']
+  function show() {
+    if (!live) return
+    const pv = box.lk && box.lk.pv
+    if (!pv || pv.a !== 1 || live.a === 0) return take(live)
+    const v = {}
+    for (const f of SHARED) if (live[f] !== undefined) v[f] = live[f]
+    for (const f in pv) if (f !== 't' && f !== 'ex') v[f] = pv[f]
+    take(v)
+  }
+  function askPeek() {
+    box.lk.at = io.now()
+    if (k) io.send({ t: 'pk', k: k, x: box.lk.x })
+  }
+  function settleLook(st) {
+    const lk = box.lk
+    if (!lk) return
+    // Done looking: no workout, the phone's current one is it, or a set of it was saved.
+    if (st.a === 0 || (st.a === 1 && keyOf(st, st.p[0] - 1) === lk.x) || (lk.logged && !box.pending) || keyOf(st, lk.i) !== lk.x) {
+      box.lk = null
+      return
+    }
+    askPeek()   // something changed: its next set may have too
+  }
+  /** Looks at exercise i of the list; its own current one, or null, stops looking. */
+  box.look = i => {
+    const cur = live && live.a === 1 ? live.p[0] - 1 : -1
+    const x = i == null || i === cur ? null : keyOf(live, i)
+    if (!x) {
+      if (box.lk) { box.lk = null; show() }
+      return
+    }
+    if (box.lk && box.lk.x === x) return
+    box.lk = { i: i, x: x, pv: null, at: 0, logged: false }
+    show()
+    askPeek()
+  }
+  /** Whether the set screen is still waiting for the set of the exercise looked at. */
+  box.looking = () => !!box.lk && !(box.lk.pv && box.lk.pv.a === 1)
+  /** The phone's current exercise, as an index of the list, or -1. */
+  box.current = () => live && live.a === 1 ? live.p[0] - 1 : -1
+
   /** Asks the phone what to show, and sends what is owed. On open, reconnect and wake-up. */
   box.hello = () => {
     if (box.pending && k) sendPending()
@@ -217,6 +265,10 @@ export function createOutbox(io, saved) {
 
   box.onMessage = msg => {
     if (msg && msg.t === 'ol' && Array.isArray(msg.o)) { box.older = msg.o; return }
+    if (msg && msg.t === 'pv') {
+      if (box.lk && msg.ex === box.lk.x) { box.lk.pv = msg; show() }
+      return
+    }
     if (!msg || msg.t !== 'st' || (msg.a !== 0 && msg.a !== 1 && msg.a !== 2)) return
     const p = box.pending
     const newKey = typeof msg.k === 'string' && msg.k !== k
@@ -240,7 +292,9 @@ export function createOutbox(io, saved) {
       tries = 0
       io.save('')
     }
-    take(msg)
+    live = msg
+    settleLook(msg)
+    show()
     takeRest(msg)
     // An undo stops the rest for that set: no time over it to show.
     if (p && kindOf(p) === 'undo' && !(box.note && box.note.t === 'rej' && box.note.p === p)) since = 0
@@ -248,7 +302,7 @@ export function createOutbox(io, saved) {
     if (box.pending && newKey) sendPending()
   }
 
-  box.canLog = () => !!box.st && box.st.a === 1 && !box.st.no && !box.pending && !box.hold &&
+  box.canLog = () => !!box.st && box.st.a === 1 && !box.st.no && !box.pending && !box.hold && !box.looking() &&
     box.restLeft() === null && io.now() - shownAt >= GUARD_MS
 
   // An exercise of the list, as the phone names it: workout, index, exercise id.
@@ -295,6 +349,7 @@ export function createOutbox(io, saved) {
   // Kept in the file first, then sent until the phone answers.
   function queue(p) {
     p.id = io.id()
+    if (box.lk && (p.t === 'log' || p.t === 'skip')) box.lk.logged = true
     if (!io.save(JSON.stringify(p))) { box.note = { t: 'full' }; return false }
     box.pending = p
     box.note = null
@@ -388,6 +443,7 @@ export function createOutbox(io, saved) {
   /** Every second or so while the app is on. */
   box.tick = () => {
     tickRest()
+    if (box.lk && !box.lk.pv && io.now() - box.lk.at >= 2500) askPeek()
     // Held to the end: logged as planned.
     if (box.hold && box.holdLeft() === 0) { io.buzz('end'); box.endHold(true) }
     const now = io.now()

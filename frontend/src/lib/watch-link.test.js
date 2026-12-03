@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { EXIDX } from './exercises.js'
-import { addSet, checkLog, checkMove, checkRest, checkSet, currentSet, doneOf, exKey, exerciseList, goTo, nudgeFor, olderSets, restState, setKey, sideKey, skipWarm, tickLog, todayPlan, undoLog, watchState, writeFix, writeLog } from './watch-link.js'
+import { addSet, checkLog, checkMove, checkRest, checkSet, currentSet, doneOf, exKey, exerciseList, goTo, nudgeFor, olderSets, peekState, restState, setKey, sideKey, skipWarm, tickLog, todayPlan, undoLog, watchState, writeFix, writeLog } from './watch-link.js'
 
 const row = (x = {}) => ({ w: 60, r: 8, done: false, ...x })
 const entry = (sets, x = {}) => ({ id: 'c_a', target: { mode: 'reps', sets: sets.length, reps: 8, weight: 60, bodyweight: false, inc: 2.5 }, sets, ...x })
@@ -188,6 +188,21 @@ describe('the exercise list, combos and moving about', () => {
     expect(watchState(S).cb).toEqual([2, 2])
     S.active.entries[1].sets[0].done = true
     expect(watchState(S).cb).toBe(undefined)
+  })
+  it('shows the next set of another exercise without making it current, until a set of it is logged', () => {
+    const S = two()
+    const x = exKey(S.active, 1)
+    const pv = peekState(S, x)
+    expect(pv).toMatchObject({ t: 'pv', ex: x, a: 1, s: setKey(S.active, 1, 0), p: [2, 2], n: [1, 2] })
+    expect(S.active.cur).toBe(0)
+    expect(watchState(S).p).toEqual([1, 2])
+    expect(peekState(S, 's9|1|c_b')).toBe(null)
+    expect(peekState(S, 's1|1|c_x')).toBe(null)
+    tickLog(S, 1, 0)
+    expect(S.active.cur).toBe(1)
+    expect(watchState(S)).toMatchObject({ p: [2, 2], n: [2, 2] })
+    S.active.entries[1].sets.forEach(r => { r.done = true })
+    expect(peekState(S, x)).toEqual({ t: 'pv', ex: x, a: 2 })
   })
   it('goes to an exercise, and adds a set to one', () => {
     const S = two()

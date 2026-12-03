@@ -193,7 +193,12 @@ export function watchState(S, iso = todayISO()) {
   const f = last ? { f: rowView(S, A, last.idx, last.i, last.sd) } : {}
   const at = currentSet(A)
   if (!at) return { t: 'st', a: 2, ...ls, ...f }
-  const st = { t: 'st', a: 1, ...ls, ...rowView(S, A, at.idx, at.i, at.sd) }
+  return { t: 'st', a: 1, ...ls, ...setView(S, A, at), ...f }
+}
+
+// The set at { idx, i, sd } as the watch's set screen shows it.
+function setView(S, A, at) {
+  const st = rowView(S, A, at.idx, at.i, at.sd)
   const unit = unitOf(supersetUnits(A.entries), at.idx)
   if (unit.length > 1) st.cb = [unit.indexOf(at.idx) + 1, unit.length]
   if (!st.no && !st.wu) {
@@ -203,7 +208,25 @@ export function watchState(S, iso = todayISO()) {
     const n = st.tm ? e.sets.filter(s => !isWarmupRow(s)).indexOf(row) + 1 : st.n[0]
     st.l = lastTime(S, e, st.ek, n, st.sd, st.tm)
   }
-  return { ...st, ...f }
+  return st
+}
+
+/**
+ * The next set of exercise `x` (session|index|exercise id), for a watch looking through the
+ * exercises: {t:'pv', ex: x, ...the set screen's fields}, or {t:'pv', ex: x, a: 2} when it has none
+ * left.
+ * Looking changes nothing: a set logged from it makes its exercise the current one (tickLog).
+ */
+export function peekState(S, x) {
+  const A = liveSession(S)
+  if (!A || typeof x !== 'string') return null
+  const [ss, i] = x.split('|')
+  const idx = Number(i)
+  if (ss !== String(A.id || A.start) || !Number.isInteger(idx) || exKey(A, idx) !== x) return null
+  const e = A.entries[idx]
+  const j = list(e?.sets).findIndex(s => !s.done)
+  if (j < 0) return { t: 'pv', ex: x, a: 2 }
+  return { ...setView(S, A, { idx, i: j, sd: nextSide(e.sets[j]) }), t: 'pv', ex: x, a: 1 }
 }
 
 // The set in the same place last time, as the card's "Last time" line reads it (the routine's own
@@ -441,6 +464,8 @@ export function skipWarm(S, idx, i) {
 export function tickLog(S, idx, i, now = Date.now(), sd) {
   const A = S.active
   const e = A.entries[idx]
+  // A set of another exercise, logged from looking through them, makes that one the current one.
+  if (!unitOf(supersetUnits(A.entries), idx).includes(A.cur)) A.cur = idx
   if (sd && !e.sets[i].sides[sd].done) e.sets[i] = toggleSide(e.sets[i], sd)
   const set = e.sets[i]
   set.at = now

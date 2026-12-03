@@ -985,9 +985,16 @@ function ActiveWorkout() {
   // timed sets stays, since counting a hold is how its duration gets entered.
   const startRest = (A.backfill || editing) ? () => {} : liveRest
   const units = supersetUnits(A.entries)
-  const cur = Number.isInteger(A.cur)
+  const marked = Number.isInteger(A.cur)
     ? Math.min(Math.max(A.cur, 0), Math.max(0, A.entries.length - 1))
     : 0
+  // The cards are looked through without making the exercise on screen the current one: Prev,
+  // Next, a swipe and a chip only change what is shown, and the current exercise moves when a set
+  // of another one is ticked (toggle below), as the watch does. A new current one is shown again.
+  const [look, setLook] = useState(null)
+  const lookMode = !['list', 'compact', 'focus'].includes(A.workoutView || S.workoutView)
+  const cur = lookMode && Number.isInteger(look) && look >= 0 && look < A.entries.length ? look : marked
+  useEffect(() => { setLook(null) }, [A.cur, A.entries.length, lookMode])
   const unit = A.entries.length ? unitOf(units, cur) : []
   const unitIdx = units.findIndex(u => u === unit)
   const isSuperset = unit.length > 1
@@ -1379,7 +1386,15 @@ function ActiveWorkout() {
       const freshUnitIdx = freshUnits.findIndex(candidate => candidate.includes(active.cur))
       return freshUnitIdx < 0 ? null : freshUnits[freshUnitIdx + direction]?.[0] ?? null
     }
-    if (targetFor(useStore.getState().S.active) == null) return
+    const fresh = useStore.getState().S.active
+    if (lookMode) {
+      // Only what is shown moves; back on the current exercise's unit, it is followed again.
+      const target = targetFor(fresh && { ...fresh, cur })
+      if (target == null) return
+      setLook(unitOf(supersetUnits(fresh.entries), target).includes(fresh.cur) ? null : target)
+      return
+    }
+    if (targetFor(fresh) == null) return
     update(s => {
       const target = targetFor(s.active)
       if (target != null) s.active.cur = target
@@ -1777,7 +1792,7 @@ function ActiveWorkout() {
   // `quiet`: the hold that ticks this set has just ended with the chime and its buzz pattern
   // (store/useUI.js). The tick's own beep would sound over the chime's first note and clip it,
   // and its short buzz would cut the pattern off: a new vibrate call replaces the running one.
-  const toggle = (idx, i, side, { quiet = false, onFocusProgress } = {}) => {
+  const toggle = (idx, i, side, { quiet = false, onFocusProgress, watch = false } = {}) => {
     // Ticking a set ends the typing in that row: drop the keyboard before the rest timer, the
     // effort sheet or the next exercise moves in. WebKit keeps the input focused across the
     // button tap, and a focused input with its keyboard gone is what leaves the tab bar
@@ -1797,6 +1812,9 @@ function ActiveWorkout() {
       if (!editing && (side ? e.sets[i].sides[side].done : checked)) e.sets[i].at = Date.now()
       // A finished row has no use for a plan set aside by a hold that did not finish.
       if (checked && e.sets[i].planSec != null) delete e.sets[i].planSec
+      // A set ticked in another exercise makes that exercise the current one, in the cards (the
+      // list has its own "Set current") and from the watch, which follows the current one.
+      if (checked && !editing && (lookMode || watch) && !unitOf(supersetUnits(s.active.entries), idx).includes(s.active.cur)) s.active.cur = idx
       if (e.sets[i].done && !editing) {
         if (!quiet) { beep(S.sound, 1040, 0.12); vibrate(30) }
         // The unit that owns the ticked set — not the marked one. Since !92 the marker no longer
@@ -1900,7 +1918,7 @@ function ActiveWorkout() {
   // A set logged on the watch is ticked here, like a tap on its check, while this screen is up.
   const toggleRef = useRef(toggle)
   toggleRef.current = toggle
-  useEffect(() => (editing ? undefined : setWatchLogger((idx, i, sd) => toggleRef.current(idx, i, sd, { quiet: true }))), [editing])
+  useEffect(() => (editing ? undefined : setWatchLogger((idx, i, sd) => toggleRef.current(idx, i, sd, { quiet: true, watch: true }))), [editing])
 
   // After the finished exercise folded away (toggle, above), or an exercise was added (addExercise):
   // the new current one is the next thing
@@ -1946,6 +1964,7 @@ function ActiveWorkout() {
       return
     }
     if (chip.unit.includes(cur)) return
+    if (lookMode) { setLook(chip.unit.includes(marked) ? null : chip.unit[0]); return }
     update(s => { if (s.active) s.active.cur = chip.unit[0] })
   }
   // The list unit you are looking at: the one across a line a third of the way down the screen
@@ -2006,11 +2025,12 @@ function ActiveWorkout() {
       return true
     }
     const fresh = useStore.getState().S.active
-    const next = nextOpenSet(fresh?.entries, fresh?.cur)
+    // The cards may show another exercise than the current one: the key goes by what is shown.
+    const next = nextOpenSet(fresh?.entries, lookMode ? cur : fresh?.cur)
     if (!next) return true
     // The exercise on screen is finished: this press brings up the next one, and the one after
     // ticks its set. A key never logs a set for an exercise that was not in front of you.
-    if (!next.current) { focusUnit(next.idx); showCurrent(); return true }
+    if (!next.current) { if (lookMode) setLook(next.idx); else focusUnit(next.idx); showCurrent(); return true }
     // A timed set is started rather than ticked, as its play button does; the timer ticks it.
     if (!next.side && modeAt(next.idx) === 'time') startTimed(next.idx, next.i)
     else toggle(next.idx, next.i, next.side)

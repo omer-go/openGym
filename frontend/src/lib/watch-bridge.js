@@ -4,7 +4,7 @@ import { useStore } from '../store/useStore.js'
 import { useUI } from '../store/useUI.js'
 import { MOBILE, isAndroid, onAppActive } from './mobile.js'
 import { t } from './i18n-core.js'
-import { addSet, checkMove, checkRest, checkSet, doneOf, exKey, goTo, liveSession, nudgeFor, olderSets, restState, setKey, skipWarm, tickLog, undoLog, watchState, writeFix, writeLog } from './watch-link.js'
+import { addSet, checkMove, checkRest, checkSet, doneOf, exKey, goTo, liveSession, nudgeFor, olderSets, peekState, restState, setKey, skipWarm, tickLog, undoLog, watchState, writeFix, writeLog } from './watch-link.js'
 import { howToBytes, picOf, pieces, toBase64 } from './watch-pics.js'
 
 let pluginP = null
@@ -184,6 +184,13 @@ function onRest(msg) {
 }
 
 // The older sets, as many as go in one message.
+// The watch looks at another exercise than the current one: that exercise's next set.
+function onPeek(msg) {
+  if (!useStore.getState().ready) return
+  const v = peekState(useStore.getState().S, msg.x)
+  return v ? sendOther(v) : undefined
+}
+
 function onOlder() {
   if (!useStore.getState().ready) return
   const o = olderSets(useStore.getState().S)
@@ -243,6 +250,7 @@ function onMessage(msg) {
   if (msg?.t === 'hi') chain = chain.then(() => send({})).then(() => nudgeWatch(false)).catch(() => {})
   else if (['log', 'fix', 'undo', 'skip', ...MOVES].includes(msg?.t)) chain = chain.then(() => onSet(msg)).catch(() => {})
   else if (msg?.t === 'old') chain = chain.then(onOlder).catch(() => {})
+  else if (msg?.t === 'pk') chain = chain.then(() => onPeek(msg)).catch(() => {})
   else if (msg?.t === 'pic') onPicture(msg)
   else if (msg?.t === 'rest') chain = chain.then(() => onRest(msg)).catch(() => {})
   // A --dev watch build says what it does (buzz, screen kept on, page shown); logcat shows it.

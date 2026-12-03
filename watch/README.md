@@ -74,7 +74,8 @@ JSON in UTF-8. Watch to phone:
     {"t":"skip", k, id, s}                  remove warm-up s
     {"t":"rest", k, id, r, a}               add a seconds to rest r, or skip it with a 0
     {"t":"rest", k, id, r, a, x:1}          resume paused rest r, then add a (a 0 is no skip here)
-    {"t":"go", k, id, x}                    make exercise x the one to do (x: session|index|exercise id)
+    {"t":"pk", k, x}                        the next set of exercise x (x: session|index|exercise id)
+    {"t":"go", k, id, x}                    make exercise x the one to do (the watch no longer sends it)
     {"t":"add", k, id, x}                   add a set to exercise x, and make it the one to do
     {"t":"fin", k, id, x}                   finish workout x (its session id)
     {"t":"start", k, id, r}                 start today's workout: r the routine ids, joined by ','
@@ -123,6 +124,12 @@ It also carries `ack: id` for a saved change or `rej: [id, reason]`: `done` alre
 `undone` not ticked (fix, undo), `stale` the sets changed, `over` another or no workout, `phone` do
 it there (also a skip of the only set left), `bad` values. A skip removes any set not done.
 
+`{"t":"pv", ex, a, ...}` answers `pk`: with `a` 1 the next set of exercise `ex` with the fields of a
+set above, `a` 2 when it has none left. Swiping through the exercises on the watch only looks at
+them: the phone's current exercise stays until a set of another one is logged, and then that one
+is current (`tickLog`, and `toggle` in `Workout.jsx`, where Prev, Next and the chips also only
+look). The watch then follows the phone again.
+
 `{"t":"ol", o}` answers `old`: up to 10 sets done, latest first, a side each, with the fields of
 `f`. Fix acts on any of them.
 
@@ -149,8 +156,8 @@ The watch keeps the last 12 in files, `<name>_<i>.png`, and plays them with `dat
 comes it shows how much is there; an exercise with no how-to (one of your own) shows the drawing
 of its muscle group, from `assets/bip6/m_*.png`.
 
-Swipe up on a set (or during the rest) for the how-to, left and right for the next and the
-previous exercise, down to go back. A combo counts as one stop.
+Swipe up on a set (or during the rest) for the how-to, left and right to look at the next and
+the previous exercise, down to go back. A combo counts as one stop.
 
 ## Rest timer
 

@@ -338,6 +338,12 @@ describe('Workout set completion flow', () => {
 
     await pressNext()
 
+    // Next only shows the next card; ticking one of its sets is what makes it current.
+    expect(mocks.S.active.cur).toBe(0)
+    await rerender()
+    expect(container.querySelector('nav.wchips [aria-current="step"]')?.getAttribute('aria-label')).toMatch(/^Exercise 2:/)
+    await toggleSet(0)   // the one set on the card shown
+    expect(mocks.S.active.entries[1].sets[0].done).toBe(true)
     expect(mocks.S.active.cur).toBe(1)
   })
 
@@ -362,7 +368,9 @@ describe('Workout set completion flow', () => {
 
     await pressNext()
 
-    expect(mocks.S.active.cur).toBe(2)
+    expect(mocks.S.active.cur).toBe(1)
+    await rerender()
+    expect(container.querySelector('nav.wchips [aria-current="step"]')?.getAttribute('aria-label')).toMatch(/^Exercise 2:/)
   })
 
   it.each(['warmup', 'warm-up', 'warm_up'])(
@@ -2226,7 +2234,7 @@ it('slides a superset in exactly as it lands, Unpair and all', async () => {
   const { preview, slidIn, landed } = await swipeToNext()
   expect(preview.querySelector('.ss-card')).toBeTruthy()
   expect(preview.querySelector('.ss-hd button')?.textContent).toBe('Unpair')
-  expect(mocks.S.active.cur).toBe(1)
+  expect(mocks.S.active.cur).toBe(0)   // a swipe only shows it
   expect(landed).toBe(slidIn)
 })
 
@@ -2237,7 +2245,7 @@ it('slides a lone exercise in with its Make superset buttons, as it lands', asyn
   const { preview, slidIn, landed } = await swipeToNext()
   expect([...preview.querySelectorAll('button')].map(b => b.textContent).filter(x => x.startsWith('Make superset')))
     .toEqual(['Make superset with previous', 'Make superset with next'])
-  expect(mocks.S.active.cur).toBe(1)
+  expect(mocks.S.active.cur).toBe(0)   // a swipe only shows it
   expect(landed).toBe(slidIn)
 })
 
@@ -2672,8 +2680,9 @@ describe('exercise chips at the top of the workout (#323)', () => {
 
   it('jumps to the tapped exercise in Cards, and only on a tap', async () => {
     await mount(session(), 3)
+    const unmoved = mocks.S
     await click(chip(2))
-    expect(mocks.S.active.cur).toBe(1)
+    expect(mocks.S).toBe(unmoved)   // it shows the exercise, and the current one stays
     await rerender()
     expect(chip(2).getAttribute('aria-current')).toBe('step')
     expect(container.querySelectorAll('.ss-card').length).toBe(1)

@@ -539,6 +539,47 @@ test('goes to an exercise and adds a set to one, through the phone', () => {
   assert.equal(r.box.go(9), false)
 })
 
+test('looks at another exercise without changing the phone, and logs a set of it there', () => {
+  const r = rig(); r.box.onMessage(LISTED); r.time += 1000
+  r.box.look(1)
+  assert.deepEqual(r.sent.at(-1), { t: 'pk', k: 'K', x: 'ws|1|row' })
+  assert.equal(r.sent.filter(m => m.t === 'go').length, 0)
+  assert.equal(r.box.looking(), true)
+  assert.equal(r.box.log(1), false)            // nothing to log until its set is here
+  assert.equal(r.box.st.s, ST.s)
+  const PV = { t: 'pv', ex: 'ws|1|row', a: 1, s: 'ws|1|row|0|3', x: 'Row', n: [1, 3], p: [2, 3], w: 50, ws: 2.5, r: 10, rs: 1, ek: 'rir', e: null, u: 'kg' }
+  r.box.onMessage(PV)
+  assert.equal(r.box.looking(), false)
+  assert.equal(r.box.st.s, 'ws|1|row|0|3')
+  assert.deepEqual(r.box.st.ls, LS)            // the workout's own fields stay
+  assert.equal(r.box.st.x, 'Row')
+  assert.equal(r.box.current(), 0)
+  assert.equal(r.box.w, 50)
+  // The phone says something else meanwhile: still looking, and asked again.
+  r.box.onMessage({ ...LISTED, rt: { id: '9', l: 5000, T: 9000 } })
+  assert.equal(r.box.st.s, 'ws|1|row|0|3')
+  assert.deepEqual(r.sent.at(-1), { t: 'pk', k: 'K', x: 'ws|1|row' })
+  r.box.onMessage({ ...LISTED })
+  r.time += 1000
+  assert.equal(r.box.log(2), true)
+  assert.equal(r.logs().at(-1).s, 'ws|1|row|0|3')
+  // Saved: the phone made Row current, and the watch follows the phone again.
+  r.box.onMessage({ ...LISTED, s: 'ws|1|row|1|3', p: [2, 3], ack: r.logs().at(-1).id })
+  assert.equal(r.box.lk, null)
+  assert.equal(r.box.st.s, 'ws|1|row|1|3')
+})
+
+test('looking back at the current exercise stops looking', () => {
+  const r = rig(); r.box.onMessage(LISTED); r.time += 1000
+  r.box.look(1)
+  r.box.look(0)
+  assert.equal(r.box.lk, null)
+  assert.equal(r.box.st.s, ST.s)
+  r.box.look(1)
+  r.box.onMessage({ ...LISTED, s: 'ws|1|row|0|3', p: [2, 3] })   // changed to it on the phone
+  assert.equal(r.box.lk, null)
+})
+
 test('finishes the workout, and says how many sets it saved', () => {
   const r = rig(); r.box.onMessage(LISTED); r.time += 1000
   assert.equal(r.box.finish(), true)
