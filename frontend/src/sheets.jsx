@@ -3,7 +3,7 @@ import { useStore } from './store/useStore.js'
 import WeightPicker, { fmtPick } from './components/WeightPicker.jsx'
 import { quickPicks, lastTop, REP_CHIPS } from './lib/weight-pick.js'
 import { useUI } from './store/useUI.js'
-import { EXDB, EXIDX, BODYPARTS, isCardio, isBodyweightEq, allExercises, equipmentOf, byCategory, smOf, searchExercises, similarExercises, exOr, isAssisted, betterWeight, beatsWeight, isCustomEx } from './lib/exercises.js'
+import { EXDB, EXIDX, BODYPARTS, isUnilateral, isCardio, isBodyweightEq, allExercises, equipmentOf, byCategory, smOf, searchExercises, similarExercises, exOr, isAssisted, betterWeight, beatsWeight, isCustomEx } from './lib/exercises.js'
 import { activeProfile, exAvailable, ALL_EQUIPMENT, newProfile, profileEquipment, ACC_V } from './lib/equipment.js'
 import { capFirst, fmtDate, fmtDateRange, fmtNum, fmtPlate, exerciseNameText, fmtVol, fmtDur, durPart, todayISO, isoOf, uid, exCount, routineCount, setsWorkCount, DAYN, DAYS, weekOrder, weekStartOf, weekDayOffset, MONTHS_LONG, ACCENTS } from './lib/format.js'
 import { lastEntryFor, setsRepsOf, bestWeightFor, bestWeightForEntry, buildSets, effectiveRoutineIds, workoutDay, workoutVolume, setsDone, setsDoneActive, setUnitsTotal, lastBW, sessionSections, setLabel, doneLine, defaultConfig, cleanupSg, modeOf, effortOf, EFFORT, capEffort, stepEffort, isBw, isPerSide, workSetsDone, applyIntensifierPlan, MAX_PLANNED_WARMUPS, NOTE_MAX } from './lib/history.js'
@@ -45,7 +45,7 @@ import { importHevyData, HevyApiError, HEVY_DEV_SETTINGS, mergeHevyRoutines } fr
 import { buildPlanBundle, parsePlan, mergePlan, printPlan, planPrintHTML } from './lib/plan-share.js'
 import { estimate1RM, best1RM, is1RMRecord, REP_CAP, formulaOf, FORMULA_NAMES } from './lib/onerm.js'
 import { exerciseHistory } from './lib/exercise-history.js'
-import { isBellEx, dbLoadOf, dbLoadFor, withDbLoad, withDbBells, dbBellsOf, bellsFor, unlabeledSessions, stampPastMeaning, withMeaning, historyAs, entryDbLoad, currentDbLoad, isOneArm, ownedWeightsFor, dumbbellsOf, ownsDumbbells, withDumbbells, presetWeights, cleanWeights } from './lib/dumbbells.js'
+import { isBellEx, dbLoadOf, dbLoadFor, withDbLoad, withDbBells, dbBellsOf, dbSideOf, withDbSide, bellsFor, unlabeledSessions, stampPastMeaning, withMeaning, historyAs, entryDbLoad, currentDbLoad, isOneArm, ownedWeightsFor, dumbbellsOf, ownsDumbbells, withDumbbells, presetWeights, cleanWeights } from './lib/dumbbells.js'
 import { policyFor, defaultIncrement, POLICIES_FOR, POLICY_NAME, POLICY_DESC, MAX_BW_SETS, MAX_TRIPLE_SETS, weightIncrement } from './lib/progression.js'
 import { normalizeRepRange, pickTopReps, repsForSides } from './lib/rep-range.js'
 import { isBackoff, backoffWeights } from './lib/backoff.js'
@@ -873,22 +873,24 @@ function DbLoadPicker({ ex, cfg, value, onChange, perSide = false, onBells }) {
         goblet squat or a one-arm row; done one side at a time, two for a leg (a single-leg
         deadlift) and one for an arm (a concentration curl). The default is that; this says otherwise. */}
     {onBells && <>
-      <div className="small" style={{ margin: '0 0 6px' }}>{perSide ? t('Per side, you hold') : t('You hold')}</div>
+      <div className="small" style={{ margin: '0 0 6px' }}>{perSide ? t('Each side lifts') : t('You hold')}</div>
       <Segmented className="seg-inline" value={String(bells)} onChange={v => onBells(Number(v))}
         options={[{ value: '1', label: t('One') }, { value: '2', label: t('Two') }]} />
       <div className="small dim" style={{ margin: '8px 0 18px' }}>
-        {perSide ? (one ? t('One bell, in the hand of the side you work.') : t('One bell in each hand, while one side works.'))
+        {perSide ? (one ? t('One bell a side, as in a concentration curl or an alternating curl.') : t('Both bells with each side, as in a single-leg deadlift.'))
           : one ? t('One bell, so the weight is all of it.') : t('One bell in each hand.')}
       </div>
     </>}
   </>
 }
 
-// Whether `exId` is done one side at a time anywhere: a routine's slot, or the last time it was
-// logged. The exercise's own sheet asks how many bells it holds then.
+// Whether `exId` is done one side at a time: a routine's slot says so, or the last time it was
+// logged, or, never logged, the exercise itself (one-arm, one-leg).
+const sideDefault = (S, exId) => dbSideOf(S?.dbLoad?.[exId]) ?? sidedSomewhere(S, exId)
 function sidedSomewhere(S, exId) {
   if ((S.routines || []).some(r => (r.ex || []).some(c => c?.id === exId && c.side))) return true
-  return !!lastEntryFor(S, exId)?.target?.side
+  const last = lastEntryFor(S, exId)
+  return last ? !!last.target?.side : isUnilateral(exId)
 }
 
 // Mid-workout sheet behind the ⋯ menu's "Plate loading" — same values, same editor.
@@ -1117,7 +1119,13 @@ function ExerciseDetail({ ex, close }) {
         above. A routine can still pick its own on the exercise's settings. */}
     {isBellEx(ex) && <>
       <h4 className="sec">{t('Weight means')}</h4>
-      <DbLoadPicker ex={ex} value={dbLoadFor(st, ex.id)} perSide={sidedSomewhere(st, ex.id)}
+      {/* Per side or both together, for a lift no routine slot sets: a freestyle add, a one-tap day. */}
+      {modeOf({ id: ex.id }) === 'reps' && <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', margin: '0 0 14px' }}>
+        <span className="small">{t('One side at a time')}</span>
+        <Switch aria-label={t('One side at a time')} checked={sideDefault(st, ex.id)}
+          onChange={v => update(s => { s.dbLoad = withDbSide(s.dbLoad, ex.id, v) })} />
+      </div>}
+      <DbLoadPicker ex={ex} value={dbLoadFor(st, ex.id)} perSide={sideDefault(st, ex.id)}
         onChange={v => update(s => { s.dbLoad = withDbLoad(s.dbLoad, ex.id, v) })}
         onBells={b => update(s => { s.dbLoad = withDbBells(s.dbLoad, ex.id, b) })} />
     </>}

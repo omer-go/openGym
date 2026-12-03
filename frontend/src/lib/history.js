@@ -8,7 +8,7 @@ import { EXIDX, isCardio, isBodyweightEq, isAssisted, isUnilateral, betterWeight
 import { barWeightFor } from './bar.js'
 import { phaseForSet, modeForSet, modeForEntry, isWarmupRow, isFailureSet, isDropSet, isRestPauseSet, normalizeMode, completedVolumeOf, hasCompletedWork, nextDropWeight, splitBurstReps, makeSideSet, isSideSet, syncSideAggregate, WEIGHT_ORIGIN_MANUAL, dropsOf, clustersOf } from './workout-model.js'
 import { backoffAt, backoffStepOf, backoffWeights } from './backoff.js'
-import { dbLoadOf, bellsIn, volumeFactor, historyAs, ownedFloor } from './dumbbells.js'
+import { dbLoadOf, bellsIn, volumeFactor, historyAs, ownedFloor, withSideDefault } from './dumbbells.js'
 const objectOf = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {}
 // Completed-state-independent work rows whose authoritative mode matches the requested mode.
 const workRowsForMode = (entry = {}, mode = 'reps') => {
@@ -473,6 +473,10 @@ export const exNoteFor = (S, exId) => ((S?.exNotes || {})[exId] || '').trim() ||
 // built by buildSets(), which copies each completed set by position; only the target shape and
 // number of rows need to be seeded here so the config sheet and the rows agree.
 export function freestyleConfig(S, cfg) {
+  // Per side or not: the exercise's own default when it has one (lib/dumbbells.js), else as last time.
+  return withSideDefault(S, lastConfig(S, cfg))
+}
+function lastConfig(S, cfg) {
   const last = lastEntryFor(S, cfg.id, undefined, kindOfCfg(cfg))
   if (!last) return { ...cfg }
   // What a dumbbell weight meant last time is that session's stamp, not a choice to copy: a

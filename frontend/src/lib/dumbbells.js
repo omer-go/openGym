@@ -77,6 +77,37 @@ export function withDbBells(map, exId, bells, now = Date.now()) {
   return { ...m, [exId]: { ...rest, ...(b ? { bells: b } : {}), _ts: now } }
 }
 
+/** Whether the exercise is done one side at a time by default (S.dbLoad[id].side), or null. */
+export function dbSideOf(value) {
+  const v = isMap(value) ? value.side : value
+  return v === true || v === false ? v : null
+}
+/** S.dbLoad with the exercise done one side at a time (`side` true) or both together by default. */
+export function withDbSide(map, exId, side, now = Date.now()) {
+  const m = isMap(map) ? map : {}
+  const old = isMap(m[exId]) ? m[exId] : {}
+  return { ...m, [exId]: { ...old, side: !!side, _ts: now } }
+}
+/**
+ * `cfg` done the way the exercise's own default says (dbSideOf), when it says otherwise: per side
+ * or not. A per-side rep count is the total across both sides, so the reps go with it (10 → 20).
+ * A routine's slot says its own; this is for a lift that has none (a freestyle add, a one-tap day).
+ */
+export function withSideDefault(S, cfg) {
+  const want = dbSideOf(S?.dbLoad?.[cfg?.id])
+  if (want === null || !!cfg.side === want) return cfg
+  const out = { ...cfg }
+  if (want) out.side = true
+  else delete out.side
+  const mode = out.mode || 'reps'
+  if (mode === 'reps') {
+    const f = n => (Number(n) > 0 ? (want ? Number(n) * 2 : Math.max(1, Math.round(Number(n) / 2))) : n)
+    if (out.reps != null) out.reps = f(out.reps)
+    if (out.repsMin != null) out.repsMin = f(out.repsMin)
+  }
+  return out
+}
+
 // One arm at a time means one bell, whatever the setting says. "Alternating" curls still hold
 // two, so only the words that say a single arm or hand count.
 const ONE_ARM = /\b(one|single)[- ]?(arm|hand|handed)\b/i

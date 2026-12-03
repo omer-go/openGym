@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import {
   dbLoadOf, dbLoadFor, withDbLoad, isBellEx, isOneArm, bellsIn, entryDbLoad, volumeFactor,
   meaningFactor, entryAs, historyAs, currentDbLoad, withMeaning,
- withDbBells, bellsFor, unlabeledSessions, stampPastMeaning
+ withDbBells, bellsFor, unlabeledSessions, stampPastMeaning, withDbSide, withSideDefault
 } from './dumbbells.js'
 import { workoutVolume, setLabel, bestWeightFor, freestyleConfig } from './history.js'
 import { best1RM, is1RMRecord, e1rmSeries } from './onerm.js'
@@ -327,5 +327,25 @@ describe('one bell in both hands', () => {
     const e = entry('5121', [set(70, 10)], { dbLoad: 'each', bells: 1 })
     expect(workoutVolume({ entries: [e] })).toBe(700)
     expect(setLabel('5121', set(70, 10), e.target)).not.toContain('each')
+  })
+})
+
+describe('per side by default', () => {
+  it('turns a freestyle config to the side the exercise says, and the reps with it', () => {
+    const S = state([], { dbLoad: withDbSide({}, '0313', true) })
+    expect(withSideDefault(S, { id: '0313', mode: 'reps', reps: 12, repsMin: 8 })).toMatchObject({ side: true, reps: 24, repsMin: 16 })
+    const B = state([], { dbLoad: withDbSide({}, '0313', false) })
+    const out = withSideDefault(B, { id: '0313', mode: 'reps', reps: 24, side: true })
+    expect(out.side).toBe(undefined)
+    expect(out.reps).toBe(12)
+    expect(withSideDefault(state(), { id: '0313', reps: 12 })).toEqual({ id: '0313', reps: 12 })
+  })
+  it('wins over the side it was last logged with', () => {
+    const w = workout('2026-11-01', [entry('0313', [{ sides: { L: { w: 20, r: 12, done: true }, R: { w: 20, r: 12, done: true } }, w: 20, r: 24, done: true }], { side: true, reps: 24 })])
+    const S = state([w], { dbLoad: withDbSide({}, '0313', false) })
+    expect(freestyleConfig(S, { id: '0313', mode: 'reps', reps: 10 })).toMatchObject({ reps: 12 })
+    expect(freestyleConfig(S, { id: '0313', mode: 'reps', reps: 10 }).side).toBe(undefined)
+    // The bells and the meaning stay when the side is set.
+    expect(withDbSide(withDbBells({}, '0313', 1, 1), '0313', true, 2)['0313']).toEqual({ bells: 1, side: true, _ts: 2 })
   })
 })
