@@ -235,7 +235,8 @@ const pos = st => st.wu ? 'Warm-up ' + st.n[0] + '/' + st.n[1] : st.cb ? 'Combo 
 const weightOnly = st => st.bw && !box.w
 const repsUnit = st => st.sd ? '' : st.tm ? (st.side ? 'hold, each side' : 'hold') : st.side ? 'reps, both sides' : weightOnly(st) ? 'reps, bodyweight' : 'reps'
 const rUnit = (x, short) => x.tm ? (x.sd ? 'hold ' + SIDE[x.sd] : 'hold') : x.sd ? 'reps ' + SIDE[x.sd] : x.side ? (short ? 'both sides' : 'reps, both sides') : 'reps'
-const weightUnit = st => st.bw ? st.u + ' added' : st.u
+// A dumbbell weight that says what it means: one bell's (each) or both together.
+const weightUnit = st => st.bw ? st.u + ' added' : st.m === 'each' ? st.u + ' each' : st.m === 'total' ? st.u + ' both' : st.u
 
 function message(title, sub) {
   text('', { y: 130, h: 90, text_size: 34, text_style: text_style.WRAP }, title)
@@ -713,7 +714,7 @@ function buildFix() {
   const label = (x.x.length > 22 ? x.x.slice(0, 21) + '…' : x.x) + ' · ' + pos(x)
   if (m) rect({ x: 30, y: 31, w: 14, h: 14, radius: 7 }, m[1])
   text('', { x: m ? 50 : 30, y: 18, w: m ? 310 : 330, h: 40, text_size: 22, align_h: m ? align.LEFT : align.CENTER_H, text_style: text_style.ELLIPSIS }, label)
-  if (!fixWeightOnly(x)) fixRow('w', 64, num(x.w), x.bw ? x.u + ' added' : x.u)
+  if (!fixWeightOnly(x)) fixRow('w', 64, num(x.w), weightUnit(x))
   fixRow('r', fixWeightOnly(x) ? 100 : 136, rv(x, x.r), rUnit(x))
   ratings(x.ek).forEach(([lbl, v], n) => {
     const bx = 38 + (n % 3) * 107, by = 210 + Math.floor(n / 3) * 62, c = RATING[n], on = x.e === v
@@ -753,7 +754,7 @@ function build(st, kind, line) {
 }
 
 // What the buttons and fixed texts depend on. The values and some lines change in place.
-const shape = (st, more) => JSON.stringify([st && [st.a, st.s, st.x, st.n, st.p, st.no, st.ek, st.e, st.u, st.bw, st.side, st.sd, st.wu, st.g, st.l, st.tm, st.f && st.f.s, st.cb, st.td, st.ls, box.canSwitch()], more,
+const shape = (st, more) => JSON.stringify([st && [st.a, st.s, st.x, st.n, st.p, st.no, st.ek, st.e, st.u, st.bw, st.side, st.sd, st.wu, st.g, st.l, st.tm, st.f && st.f.s, st.cb, st.td, st.ls, box.canSwitch(), st.m], more,
   box.lk && [box.lk.i, !!box.lk.pv]])
 
 // Which sub-screens belong to what: the set (Change), the set being fixed (Fix), or the workout.

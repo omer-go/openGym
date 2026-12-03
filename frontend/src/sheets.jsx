@@ -45,7 +45,7 @@ import { importHevyData, HevyApiError, HEVY_DEV_SETTINGS, mergeHevyRoutines } fr
 import { buildPlanBundle, parsePlan, mergePlan, printPlan, planPrintHTML } from './lib/plan-share.js'
 import { estimate1RM, best1RM, is1RMRecord, REP_CAP, formulaOf, FORMULA_NAMES } from './lib/onerm.js'
 import { exerciseHistory } from './lib/exercise-history.js'
-import { isBellEx, dbLoadOf, dbLoadFor, withDbLoad, withMeaning, historyAs, entryDbLoad, currentDbLoad, isOneArm, ownedWeightsFor, dumbbellsOf, ownsDumbbells, withDumbbells, presetWeights, cleanWeights } from './lib/dumbbells.js'
+import { isBellEx, dbLoadOf, dbLoadFor, withDbLoad, withDbBells, dbBellsOf, bellsFor, unlabeledSessions, stampPastMeaning, withMeaning, historyAs, entryDbLoad, currentDbLoad, isOneArm, ownedWeightsFor, dumbbellsOf, ownsDumbbells, withDumbbells, presetWeights, cleanWeights } from './lib/dumbbells.js'
 import { policyFor, defaultIncrement, POLICIES_FOR, POLICY_NAME, POLICY_DESC, MAX_BW_SETS, MAX_TRIPLE_SETS, weightIncrement } from './lib/progression.js'
 import { normalizeRepRange, pickTopReps, repsForSides } from './lib/rep-range.js'
 import { isBackoff, backoffWeights } from './lib/backoff.js'
@@ -840,17 +840,53 @@ function BarWeightEditor({ ex, cfg, extra }) {
 // default, how every set before this was counted), one bell, or both together. `value` is the
 // meaning in force and `onChange` stores a pick; the caller decides where (the routine's slot or
 // the exercise's own default). The line under it says what the pick does to the numbers.
-function DbLoadPicker({ ex, cfg, value, onChange }) {
-  const one = isOneArm({ ...(cfg || {}), id: ex.id })
+function DbLoadPicker({ ex, cfg, value, onChange, perSide = false, onBells }) {
+  const st = useStore(s => s.S)
+  const update = useStore(s => s.update)
+  const full = { ...(cfg || {}), id: ex.id, ...(perSide ? { side: true } : {}) }
+  const bells = bellsFor(st, full)
+  const one = bells === 1
+  // Sessions logged before the exercise said what its weight means: asked once what they meant,
+  // so they convert like the rest. Nothing to ask on one bell, where both meanings are the same.
+  const [left, setLeft] = useState(false)
+  const past = value !== 'as' && !one && !left ? unlabeledSessions(st, ex.id) : 0
+  const label = m => update(s => { stampPastMeaning(s, ex.id, m, stampWorkout) })
   return <>
     <Segmented className="seg-inline" value={value} onChange={onChange}
       options={[{ value: 'as', label: t('As entered') }, { value: 'each', label: t('Each') }, { value: 'total', label: t('Both') }]} />
     <div className="small dim" style={{ margin: '8px 0 18px' }}>
-      {value === 'each' ? (one ? t('The weight of the one you hold. One arm, so it counts once.') : t('The weight of one, so 20 means 20 in each hand. Volume counts both.'))
+      {value === 'each' ? (one ? t('The weight of the one you hold. One bell, so it counts once.') : t('The weight of one, so 20 means 20 in each hand. Volume counts both.'))
         : value === 'total' ? t('Both together, so 40 means two 20s.')
           : t('Counted as you type it, the way it always was.')}
     </div>
+    {past > 0 && <div className="card" style={{ padding: 12, margin: '0 0 18px' }}>
+      <div className="small" style={{ marginBottom: 8 }}>
+        {past === 1 ? t('1 earlier session was logged without saying. Its weight was:') : t('{0} earlier sessions were logged without saying. Their weight was:', past)}
+      </div>
+      <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+        <Button onClick={() => label('total')}>{t('Both together')}</Button>
+        <Button onClick={() => label('each')}>{t('One each')}</Button>
+        <Button variant="ghost" onClick={() => setLeft(true)}>{t('Leave them')}</Button>
+      </div>
+    </div>}
+    {/* Done one side at a time, a leg holds two bells (a single-leg deadlift) and an arm one
+        (a concentration curl); the default is that, and this says otherwise. */}
+    {perSide && onBells && <>
+      <div className="small" style={{ margin: '0 0 6px' }}>{t('Per side, you hold')}</div>
+      <Segmented className="seg-inline" value={String(bells)} onChange={v => onBells(Number(v))}
+        options={[{ value: '1', label: t('One') }, { value: '2', label: t('Two') }]} />
+      <div className="small dim" style={{ margin: '8px 0 18px' }}>
+        {one ? t('One bell, in the hand of the side you work.') : t('One bell in each hand, while one side works.')}
+      </div>
+    </>}
   </>
+}
+
+// Whether `exId` is done one side at a time anywhere: a routine's slot, or the last time it was
+// logged. The exercise's own sheet asks how many bells it holds then.
+function sidedSomewhere(S, exId) {
+  if ((S.routines || []).some(r => (r.ex || []).some(c => c?.id === exId && c.side))) return true
+  return !!lastEntryFor(S, exId)?.target?.side
 }
 
 // Mid-workout sheet behind the ⋯ menu's "Plate loading" — same values, same editor.
@@ -1079,8 +1115,9 @@ function ExerciseDetail({ ex, close }) {
         above. A routine can still pick its own on the exercise's settings. */}
     {isBellEx(ex) && <>
       <h4 className="sec">{t('Weight means')}</h4>
-      <DbLoadPicker ex={ex} value={dbLoadFor(st, ex.id)}
-        onChange={v => update(s => { s.dbLoad = withDbLoad(s.dbLoad, ex.id, v) })} />
+      <DbLoadPicker ex={ex} value={dbLoadFor(st, ex.id)} perSide={sidedSomewhere(st, ex.id)}
+        onChange={v => update(s => { s.dbLoad = withDbLoad(s.dbLoad, ex.id, v) })}
+        onBells={b => update(s => { s.dbLoad = withDbBells(s.dbLoad, ex.id, b) })} />
     </>}
     {/* No one-rep max on an assistance machine: the load is the help you were given, so the
         calculator would answer "your 1RM is 23 kg" about a number that gets smaller as you get
@@ -1899,7 +1936,9 @@ function ExConfig({ ex, existing, onSave, onDelete, onReplace, close, routine, i
     // What a dumbbell weight means in this slot (lib/dumbbells.js): written only when the slot
     // picked its own, so every other config stays the shape it was.
     const dbLoad = isBellEx(ex) && !bw ? dbLoadOf(c.dbLoad) : null
-    const withMeant = dbLoad ? { dbLoad } : {}
+    // And how many bells a per-side lift holds, when the slot said (lib/dumbbells.js bellsIn).
+    const bells = isBellEx(ex) && !bw && perSide ? dbBellsOf(c.bells) : null
+    const withMeant = { ...(dbLoad ? { dbLoad } : {}), ...(bells ? { bells } : {}) }
     // "Last set to failure": written only when on, so a plan that never asked keeps its shape.
     const withFailure = c.lastToFailure === true ? { lastToFailure: true } : {}
     if (cardio) onSave({ sets, min: Math.max(1, Math.round(c.min) || 20), speed: Math.max(0, c.speed || 5), ...withNote, ...withRest })
@@ -2225,8 +2264,9 @@ function ExConfig({ ex, existing, onSave, onDelete, onReplace, close, routine, i
         exercise already means drops the key, so the slot follows the exercise's default again. */}
     {isBellEx(ex) && !bw && mode !== 'cardio' && <>
       <h4 className="sec">{t('Weight means')}</h4>
-      <DbLoadPicker ex={ex} cfg={c} value={dbLoadFor(st, { ...c, id: ex.id })}
-        onChange={v => setC(x => ({ ...x, dbLoad: v === dbLoadFor(st, ex.id) ? undefined : v }))} />
+      <DbLoadPicker ex={ex} cfg={c} value={dbLoadFor(st, { ...c, id: ex.id })} perSide={perSide && mode === 'reps'}
+        onChange={v => setC(x => ({ ...x, dbLoad: v === dbLoadFor(st, ex.id) ? undefined : v }))}
+        onBells={b => setC(x => ({ ...x, bells: b === bellsFor(st, { id: ex.id, side: true }) ? undefined : b }))} />
     </>}
     {/* How the weight is plate-loaded and what the bar weighs — per exercise, not per plan, so
         it sits apart from the config fields above and writes straight to S.barWeights/S.loadKind. */}

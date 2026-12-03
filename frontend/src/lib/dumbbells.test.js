@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import {
   dbLoadOf, dbLoadFor, withDbLoad, isBellEx, isOneArm, bellsIn, entryDbLoad, volumeFactor,
   meaningFactor, entryAs, historyAs, currentDbLoad, withMeaning,
+ withDbBells, bellsFor, unlabeledSessions, stampPastMeaning
 } from './dumbbells.js'
 import { workoutVolume, setLabel, bestWeightFor, freestyleConfig } from './history.js'
 import { best1RM, is1RMRecord, e1rmSeries } from './onerm.js'
@@ -56,9 +57,9 @@ describe('the setting', () => {
     expect(dbLoadFor({ dbLoad: { [BENCH]: { mode: 'x' } } }, BENCH)).toBe('as')
   })
 
-  it('goes back to as entered as a stamped null, so it wins a sync', () => {
+  it('goes back to as entered as a stamped as, so it wins a sync and over the last logged', () => {
     const map = withDbLoad(withDbLoad({}, BENCH, 'each', 1), BENCH, 'as', 2)
-    expect(map[BENCH]).toEqual({ mode: null, _ts: 2 })
+    expect(map[BENCH]).toEqual({ mode: 'as', _ts: 2 })
     expect(dbLoadFor({ dbLoad: map }, BENCH)).toBe('as')
   })
 
@@ -231,5 +232,85 @@ describe('sync and sharing', () => {
     expect(list[1].dbLoad).toBeUndefined()
     const back = parsePlan(JSON.stringify(buildPlanBundle(S, 'Push')), 'kg')
     expect(back.routines[0].ex[0].dbLoad).toBe('each')
+  })
+})
+
+describe('per side with two bells', () => {
+  const SLDL = '1757'      // dumbbell single leg deadlift: a leg per side, a bell in each hand
+  const LUNGE = '0336'
+  const side = (w, r) => ({ sides: { L: { w, r, done: true }, R: { w, r, done: true } }, w, r: r * 2, done: true })
+
+  it('holds two bells on a leg done per side, one on an arm, unless told', () => {
+    expect(bellsIn({ id: SLDL, side: true })).toBe(2)
+    expect(bellsIn({ id: LUNGE, side: true })).toBe(2)
+    expect(bellsIn({ id: CURL, side: true })).toBe(1)
+    expect(bellsIn({ id: ROW })).toBe(1)
+    expect(bellsIn({ id: SLDL, side: true, bells: 1 })).toBe(1)
+    expect(bellsIn({ id: CURL, side: true, bells: 2 })).toBe(2)
+    expect(isOneArm({ id: SLDL, side: true })).toBe(false)
+  })
+
+  it('counts both bells of each leg in the volume, and says each', () => {
+    const e = entry(SLDL, [side(40, 12)], { side: true, dbLoad: 'each' })
+    expect(workoutVolume({ entries: [e] })).toBe(40 * 12 * 2 * 2)
+    expect(setLabel(SLDL, side(40, 12), e.target)).toContain('40 each')
+    const one = entry(SLDL, [side(40, 12)], { side: true, dbLoad: 'each', bells: 1 })
+    expect(workoutVolume({ entries: [one] })).toBe(40 * 12 * 2)
+  })
+
+  it('halves a past total for a session logged each', () => {
+    const S = state([workout('2026-11-01', [entry(SLDL, [side(80, 12)], { side: true, dbLoad: 'total', weight: 80, reps: 24 })])])
+    const e = buildPlannedEntry(S, { id: SLDL, side: true, sets: 1, reps: 24, mode: 'reps', dbLoad: 'each', prog: 'off' }, null)
+    expect(e.target.dbLoad).toBe('each')
+    expect(historyAs(S, SLDL, 'each').workouts[0].entries[0].sets[0].sides.L.w).toBe(40)
+  })
+
+  it('stamps the bells chosen for the exercise on a session', () => {
+    const S = state([], { dbLoad: withDbBells({}, CURL, 2) })
+    expect(bellsFor(S, { id: CURL, side: true })).toBe(2)
+    expect(withMeaning(S, { side: true }, CURL).bells).toBe(2)
+    const e = buildPlannedEntry(S, { id: CURL, side: true, sets: 1, reps: 10, mode: 'reps', prog: 'off' }, null)
+    expect(e.target.bells).toBe(2)
+    // The meaning stays when the bells are set, and the other way round.
+    const m = withDbBells(withDbLoad({}, CURL, 'each', 1), CURL, 1, 2)
+    expect(m[CURL]).toEqual({ mode: 'each', bells: 1, _ts: 2 })
+    expect(withDbLoad(m, CURL, 'total', 3)[CURL]).toEqual({ mode: 'total', bells: 1, _ts: 3 })
+  })
+})
+
+describe('sessions logged before the exercise said', () => {
+  const as = (d, w) => workout(d, [entry(BENCH, [set(w, 8)])])
+  it('counts and labels them, numbers untouched, and marks each workout edited', () => {
+    const S = state([as('2026-11-01', 40), as('2026-11-08', 44), workout('2026-11-15', [entry(BENCH, [set(22, 8)], { dbLoad: 'each' })])])
+    expect(unlabeledSessions(S, BENCH)).toBe(2)
+    const stamped = []
+    expect(stampPastMeaning(S, BENCH, 'total', w => { w._ts = 9; stamped.push(w.id) })).toBe(2)
+    expect(stamped).toEqual(['w2026-11-01', 'w2026-11-08'])
+    expect(S.workouts[0].entries[0].target.dbLoad).toBe('total')
+    expect(S.workouts[0].entries[0].sets[0].w).toBe(40)
+    expect(S.workouts[2]._ts).toBe(undefined)
+    expect(unlabeledSessions(S, BENCH)).toBe(0)
+    // Read as each, the past totals are one bell's now: 44 total is 22 each.
+    expect(bestWeightFor(S, BENCH, 'each')).toBe(22)
+  })
+  it('labels nothing for as entered, and skips sessions with no set done', () => {
+    const S = state([as('2026-11-01', 40), workout('2026-11-02', [entry(BENCH, [{ w: 40, r: 8, done: false }])])])
+    expect(stampPastMeaning(S, BENCH, 'as')).toBe(0)
+    expect(unlabeledSessions(S, BENCH)).toBe(1)
+  })
+})
+
+describe('an exercise that never chose', () => {
+  it('logs in the meaning it was last logged with, not as entered', () => {
+    const S = state([workout('2026-11-01', [entry(BENCH, [set(22, 8)], { dbLoad: 'each' })])])
+    expect(dbLoadFor(S, BENCH)).toBe('each')
+    expect(withMeaning(S, { sets: 3 }, BENCH).dbLoad).toBe('each')
+    // Its own default, even "as entered", still wins.
+    expect(dbLoadFor({ ...S, dbLoad: withDbLoad({}, BENCH, 'as') }, BENCH)).toBe('as')
+    expect(dbLoadFor({ ...S, dbLoad: withDbLoad({}, BENCH, 'as') }, { id: BENCH, dbLoad: 'total' })).toBe('total')
+  })
+  it('goes by the day done, not the order of the list', () => {
+    const S = state([workout('2026-11-09', [entry(BENCH, [set(44, 8)], { dbLoad: 'total' })]), workout('2026-11-01', [entry(BENCH, [set(22, 8)], { dbLoad: 'each' })])])
+    expect(dbLoadFor(S, BENCH)).toBe('total')
   })
 })

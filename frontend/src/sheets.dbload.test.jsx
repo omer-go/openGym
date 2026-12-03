@@ -47,7 +47,7 @@ describe('weight means', () => {
     expect(S().dbLoad[BENCH.id]).toEqual({ mode: 'each', _ts: expect.any(Number) })
     expect(host.textContent).toContain('Volume counts both.')
     act(() => segButton(host, 'As entered').click())
-    expect(S().dbLoad[BENCH.id]).toEqual({ mode: null, _ts: expect.any(Number) })
+    expect(S().dbLoad[BENCH.id]).toEqual({ mode: 'as', _ts: expect.any(Number) })
   })
 
   it('is not offered for a barbell', () => {
@@ -85,5 +85,43 @@ describe('weight means', () => {
     act(() => segButton(host, 'As entered').click())
     act(() => button(host, 'Save').click())
     expect(onSave.mock.calls[1][0].dbLoad).toBe('as')
+  })
+
+  it('asks what sessions logged before meant, and labels them when told', () => {
+    const w = (d, wt) => ({ id: 'w' + d, d, start: new Date(d + 'T10:00:00').getTime(), entries: [{ id: BENCH.id, target: { mode: 'reps' }, sets: [{ w: wt, r: 8, done: true }] }] })
+    useStore.setState(s => ({ S: { ...s.S, workouts: [w('2026-11-01', 40), w('2026-11-08', 44)] } }))
+    exerciseDetailSheet(BENCH)
+    const host = render(useUI.getState().sheets.at(-1))
+    expect(host.textContent).not.toContain('logged without saying')
+    act(() => segButton(host, 'Each').click())
+    expect(host.textContent).toContain('2 earlier sessions were logged without saying.')
+    act(() => button(host, 'Both together').click())
+    expect(S().workouts.map(x => x.entries[0].target.dbLoad)).toEqual(['total', 'total'])
+    expect(S().workouts.map(x => x.entries[0].sets[0].w)).toEqual([40, 44])
+    expect(S().workouts.every(x => x._ts > 0)).toBe(true)
+    expect(host.textContent).not.toContain('logged without saying')
+  })
+
+  it('asks how many bells a per-side lift holds, and saves it on the slot only when it differs', () => {
+    const SLDL = EXIDX['1757']
+    const onSave = vi.fn()
+    exConfigSheet(SLDL, { sets: 3, reps: 24, weight: 40, mode: 'reps', side: true }, onSave)
+    let host = render(useUI.getState().sheets.at(-1))
+    expect(host.textContent).toContain('Per side, you hold')
+    expect(segButton(host, 'Two').classList.contains('on')).toBe(true)
+    act(() => button(host, 'Save').click())
+    expect(onSave.mock.calls[0][0]).not.toHaveProperty('bells')
+    exConfigSheet(SLDL, { sets: 3, reps: 24, weight: 40, mode: 'reps', side: true }, onSave)
+    host = render(useUI.getState().sheets.at(-1))
+    act(() => segButton(host, 'One').click())
+    expect(host.textContent).toContain('One bell, in the hand of the side you work.')
+    act(() => button(host, 'Save').click())
+    expect(onSave.mock.calls[1][0].bells).toBe(1)
+  })
+
+  it('does not ask about bells for a lift done with both sides together', () => {
+    exConfigSheet(BENCH, { sets: 3, reps: 10, weight: 20, mode: 'reps' }, vi.fn())
+    const host = render(useUI.getState().sheets.at(-1))
+    expect(host.textContent).not.toContain('Per side, you hold')
   })
 })

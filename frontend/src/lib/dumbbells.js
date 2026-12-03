@@ -49,36 +49,73 @@ export function dbLoadOf(value) {
 
 /**
  * What a weight means for this exercise right now: the routine's own choice (cfg.dbLoad), else
- * the exercise's default (S.dbLoad), else 'as' (as entered, today's behaviour).
+ * the exercise's default (S.dbLoad), else the meaning it was last logged with, else 'as' (as
+ * entered, today's behaviour). The last logged one keeps a slot that never chose (a freestyle
+ * add, an exercise swapped in) from logging "as entered" next to sessions that said "each".
  */
 export function dbLoadFor(S, cfgOrId) {
   const cfg = typeof cfgOrId === 'string' ? { id: cfgOrId } : (cfgOrId || {})
-  return dbLoadOf(cfg.dbLoad) || dbLoadOf(S?.dbLoad?.[cfg.id]) || 'as'
+  return dbLoadOf(cfg.dbLoad) || currentDbLoad(S, cfg.id)
 }
 
 /**
  * S.dbLoad with the exercise's default set to `mode`. Going back to "as entered" is a stamped
- * null rather than a deleted key, so it wins a sync against the other device's older choice.
+ * 'as' rather than a deleted key, so it wins a sync against the other device's older choice, and
+ * the meaning last logged no longer stands in for it. The bells it was given stay.
  */
-export const withDbLoad = (map, exId, mode, now = Date.now()) =>
-  ({ ...(isMap(map) ? map : {}), [exId]: { mode: mode === 'each' || mode === 'total' ? mode : null, _ts: now } })
+export function withDbLoad(map, exId, mode, now = Date.now()) {
+  const m = isMap(map) ? map : {}
+  const old = isMap(m[exId]) ? m[exId] : {}
+  return { ...m, [exId]: { ...old, mode: mode === 'each' || mode === 'total' ? mode : 'as', _ts: now } }
+}
+/** S.dbLoad with the exercise's default number of bells, done one side at a time, set to `bells`. */
+export function withDbBells(map, exId, bells, now = Date.now()) {
+  const m = isMap(map) ? map : {}
+  const old = isMap(m[exId]) ? m[exId] : {}
+  const b = dbBellsOf(bells)
+  const { bells: _b, ...rest } = old
+  return { ...m, [exId]: { ...rest, ...(b ? { bells: b } : {}), _ts: now } }
+}
 
 // One arm at a time means one bell, whatever the setting says. "Alternating" curls still hold
 // two, so only the words that say a single arm or hand count.
 const ONE_ARM = /\b(one|single)[- ]?(arm|hand|handed)\b/i
+// Done one side at a time, a leg holds no bell: a single-leg deadlift or a lunge has one in each
+// hand. An arm holds the one.
+const LEG_PARTS = new Set(['upper legs', 'lower legs'])
 
-/** Whether this exercise uses a single bell: logged per side, or named one-arm. */
-export const isOneArm = cfg => !!cfg?.side || ONE_ARM.test(exOf(cfg?.id)?.n || '')
-/** How many bells are lifted at once: 1 for one-arm work, else 2. */
-export const bellsIn = cfg => (isOneArm(cfg) ? 1 : 2)
+/** A stored number of bells (1 or 2), or null when there is none. */
+export function dbBellsOf(value) {
+  const b = Number(isMap(value) ? value.bells : value)
+  return b === 1 || b === 2 ? b : null
+}
+/** How many bells a per-side exercise holds when nothing says: two for a leg, one for an arm. */
+export const defaultBells = cfg =>
+  (ONE_ARM.test(exOf(cfg?.id)?.n || '') ? 1 : !cfg?.side ? 2 : LEG_PARTS.has(exOf(cfg?.id)?.bp) ? 2 : 1)
+/**
+ * How many bells are lifted at once: what the config (an entry's target, a routine's slot) says
+ * (cfg.bells), else one for a one-arm exercise and an arm done per side, else two.
+ */
+export const bellsIn = cfg => dbBellsOf(cfg?.bells) || defaultBells(cfg)
+/** Whether this exercise uses a single bell (bellsIn). */
+export const isOneArm = cfg => bellsIn(cfg) === 1
+/** The bells as chosen for a slot (cfg.bells) or the exercise (S.dbLoad[id].bells), else null. */
+export const bellsChosen = (S, cfg) => dbBellsOf(cfg?.bells) || dbBellsOf(S?.dbLoad?.[cfg?.id])
+/** bellsIn with the exercise's own choice too, for a config not yet stamped with it. */
+export const bellsFor = (S, cfg) => bellsChosen(S, cfg) || defaultBells(cfg)
 
 /**
  * A freestyle entry's target with the meaning it is logged in stamped on it, as buildPlannedEntry
- * stamps a planned one: `cfg` as it is when the exercise is "as entered".
+ * stamps a planned one: `cfg` as it is when the exercise is "as entered". The bells chosen for a
+ * per-side bell exercise are stamped too.
  */
 export function withMeaning(S, cfg, id = cfg?.id) {
-  const m = dbLoadFor(S, { ...(cfg || {}), id })
-  return m === 'as' ? { ...cfg } : { ...cfg, dbLoad: m }
+  const full = { ...(cfg || {}), id }
+  const m = dbLoadFor(S, full)
+  const out = m === 'as' ? { ...cfg } : { ...cfg, dbLoad: m }
+  const b = isBellEx(id) ? bellsChosen(S, full) : null
+  if (b) out.bells = b
+  return out
 }
 
 /** The meaning a logged entry was saved with: its target's stamp, 'as' when it has none. */
@@ -159,12 +196,61 @@ export function historyAs(S, exId, to) {
 export function currentDbLoad(S, exId) {
   const own = dbLoadOf(S?.dbLoad?.[exId])
   if (own) return own
-  const ws = Array.isArray(S?.workouts) ? S.workouts : []
-  for (let i = ws.length - 1; i >= 0; i--) {
-    const list = Array.isArray(ws[i]?.entries) ? ws[i].entries : []
-    for (let j = list.length - 1; j >= 0; j--) if (list[j]?.id === exId && list[j]?.target?.dbLoad) return entryDbLoad(list[j])
+  return lastMeanings(S?.workouts).get(exId) || 'as'
+}
+
+// The meaning each exercise was last logged with, read once per workouts list: dbLoadFor asks on
+// every row drawn.
+const lastCache = new WeakMap()
+function lastMeanings(ws) {
+  if (!Array.isArray(ws)) return new Map()
+  let m = lastCache.get(ws)
+  if (m) return m
+  m = new Map()
+  // By the day it was done, which is not always the order of the list.
+  const order = ws.map((w, i) => [w, i]).sort((a, b) => (Number(a[0]?.start) || 0) - (Number(b[0]?.start) || 0) || a[1] - b[1])
+  for (const [w] of order) {
+    for (const e of Array.isArray(w?.entries) ? w.entries : []) {
+      const d = dbLoadOf(e?.target?.dbLoad)
+      if (e?.id && d) m.set(e.id, d)
+    }
   }
-  return 'as'
+  lastCache.set(ws, m)
+  return m
+}
+
+/**
+ * The sessions of `exId` that were logged without saying what their weight meant ("as entered"),
+ * with a set done: the ones stampPastMeaning would label.
+ */
+export function unlabeledSessions(S, exId) {
+  let n = 0
+  for (const w of Array.isArray(S?.workouts) ? S.workouts : []) {
+    if ((w?.entries || []).some(e => e?.id === exId && !dbLoadOf(e?.target?.dbLoad) && (e.sets || []).some(s => s?.done))) n++
+  }
+  return n
+}
+
+/**
+ * Says what the weights of `exId` logged "as entered" meant: `meaning` ('each' or 'total') is
+ * stamped on those sessions' targets, the numbers typed stay as they are, and entryAs converts
+ * them from then on like any session that said. Each workout changed is stamped as edited
+ * (`stamp`, sync-merge.js stampWorkout) so the label wins a sync. Mutates a draft of S; returns
+ * how many sessions it labelled.
+ */
+export function stampPastMeaning(S, exId, meaning, stamp = w => w) {
+  if (meaning !== 'each' && meaning !== 'total') return 0
+  let n = 0
+  for (const w of Array.isArray(S?.workouts) ? S.workouts : []) {
+    let hit = false
+    for (const e of w?.entries || []) {
+      if (e?.id !== exId || dbLoadOf(e?.target?.dbLoad) || !(e.sets || []).some(s => s?.done)) continue
+      e.target = { ...(e.target || {}), dbLoad: meaning }
+      hit = true
+    }
+    if (hit) { stamp(w); n++ }
+  }
+  return n
 }
 
 // ---- dumbbell inventory (issue #376) ---------------------------------------------------------
@@ -208,7 +294,7 @@ export function ownedWeightsFor(S, cfg) {
   if (bw) return null
   const ws = dumbbellsOf(S)
   if (!ws.length) return null
-  return dbLoadFor(S, cfg) === 'total' && bellsIn(cfg) === 2 ? ws.map(w => tidy(w * 2)) : ws
+  return dbLoadFor(S, cfg) === 'total' && bellsFor(S, cfg) === 2 ? ws.map(w => tidy(w * 2)) : ws
 }
 
 const EPS = 1e-6

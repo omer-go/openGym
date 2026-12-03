@@ -8,7 +8,7 @@ import { isWarmupRow } from './workout-model.js'
 import { nextPrescription, applyPrescription, defaultIncrement, weightIncrement, plannedOf } from './progression.js'
 import { dropGrid } from './plates.js'
 import { backoffStepOf, applyBackoff } from './backoff.js'
-import { dbLoadFor, historyAs, ownedWeightsFor } from './dumbbells.js'
+import { bellsChosen, dbLoadFor, historyAs, isBellEx, ownedWeightsFor } from './dumbbells.js'
 import { withInferredWeight } from './infer-weight.js'
 import { EXIDX } from './exercises.js'
 
@@ -64,6 +64,9 @@ export function buildPlannedEntry(stored, cfg0, routine, { noProg = false, typed
   const target = { ...cfg }
   // Stamped on the session, so the meaning it was logged with stays with it (dumbbells.js).
   if (meaning !== 'as') target.dbLoad = meaning
+  // And how many bells it is lifted with, when that was chosen (a per-side lift: one, or two).
+  const bells = isBellEx(cfg.id) ? bellsChosen(stored, cfg) : null
+  if (bells) target.bells = bells
   if (plan.weight != null) target.weight = plan.weight
   if (plan.reps != null) target.reps = plan.reps
   if (plan.sec != null) target.sec = plan.sec

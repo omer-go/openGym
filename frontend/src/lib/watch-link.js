@@ -13,6 +13,7 @@ import { usesStopwatch } from './activities.js'
 import { todayISO } from './format.js'
 import { deriveSessionName } from './session-merge.js'
 import { picName } from './watch-pics.js'
+import { bellsIn, entryDbLoad } from './dumbbells.js'
 
 const cfgOf = e => ({ ...(e.target || {}), id: e.id })
 const list = v => (Array.isArray(v) ? v : [])
@@ -85,6 +86,13 @@ export function currentSet(A) {
 const WATCH_STEP_MAX = { lb: 5, kg: 2.5 }
 const watchStep = (cfg, unit) => Math.min(weightIncrement(cfg, unit), WATCH_STEP_MAX[unit] || 2.5)
 
+// What a dumbbell weight means, when the exercise said and it holds two bells (lib/dumbbells.js):
+// 'each' or 'total', for the watch's "lb each" and "lb both". One bell, or as entered: nothing.
+const meantOf = (e, cfg) => {
+  const m = entryDbLoad(e)
+  return m !== 'as' && bellsIn(cfg) === 2 ? m : null
+}
+
 const effortKind = S => { const k = effortOf(S); return EFFORT[k] ? k : 'none' }
 
 // One row as the watch shows it: the set screen's fields, or with `no` the ones it needs to say
@@ -135,6 +143,7 @@ function rowView(S, A, idx, i, sd) {
   v.e = ek !== 'none' && set[ek] != null ? set[ek] : null
   v.u = S.unit || 'kg'
   if (isBw(cfg)) v.bw = 1
+  else if (meantOf(e, cfg)) v.m = meantOf(e, cfg)
   if (sd) v.sd = sd
   else if (isPerSide(cfg)) v.side = 1
   return v

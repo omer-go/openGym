@@ -24,7 +24,7 @@ import { EXIDX, isBodyweightEq } from './exercises.js'
 import { equivalentsOf } from './equivalents.js'
 import { e1rmSeries, estimate1RM, formulaOf, REP_CAP, WEIGHTED_REP_CAP } from './onerm.js'
 import { bestWeightFor, modeOf, isPerSide, workoutAt } from './history.js'
-import { BELL_EQ, bellsIn, currentDbLoad, dbLoadFor, ownedWeightsFor, ownedFloor } from './dumbbells.js'
+import { BELL_EQ, bellsIn, bellsFor, currentDbLoad, dbLoadFor, ownedWeightsFor, ownedFloor } from './dumbbells.js'
 import { weightIncrement } from './progression.js'
 import { barWeightFor } from './bar.js'
 
@@ -107,7 +107,8 @@ export function inferWeight(S, cfg) {
   if (!best) return null
   const as = dbLoadFor(S, cfg)
   const srcCfg = { id: best.src.id }
-  const est = fromBar(toBar(best.top, best.src, best.as, srcCfg), ex, as, cfg) * REACH[best.rank]
+  // The bells chosen for it count: a single-leg deadlift can hold one or two.
+  const est = fromBar(toBar(best.top, best.src, best.as, srcCfg), ex, as, { ...cfg, bells: bellsFor(S, cfg) }) * REACH[best.rank]
   // Sized for the reps the rows open at (the top of a range, `reps`), so a set of fifteen is not
   // loaded for ten. Each arm's or leg's: a per-side count is the total across both.
   const reps = Math.max(1, Math.round((cfg.reps > 0 ? cfg.reps : cfg.repsMin || 8) / (isPerSide(cfg) ? 2 : 1)))

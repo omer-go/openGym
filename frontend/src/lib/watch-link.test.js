@@ -504,3 +504,17 @@ describe('the notice to open the watch app', () => {
     expect(nudgeFor(null, 0)).toBe(null)
   })
 })
+
+describe('what a dumbbell weight means', () => {
+  const db = (id, target, sets = [row(), row()]) => state([{ id, target: { mode: 'reps', sets: sets.length, reps: 8, weight: 20, ...target }, sets }])
+  it('says each or both, for two bells only', () => {
+    expect(watchState(db('0289', { dbLoad: 'each' })).m).toBe('each')        // dumbbell bench press
+    expect(watchState(db('0289', { dbLoad: 'total' })).m).toBe('total')
+    expect(watchState(db('0289', {})).m).toBe(undefined)
+    expect(watchState(db('0292', { dbLoad: 'each' })).m).toBe(undefined)     // one-arm row: one bell
+    const L = (x = {}) => ({ w: 20, r: 8, done: false, ...x })
+    const sided = [{ w: 20, r: 16, done: false, sides: { L: L(), R: L() } }]
+    expect(watchState(db('1757', { dbLoad: 'each', side: true }, sided)).m).toBe('each')   // single-leg deadlift: two
+    expect(watchState(db('1757', { dbLoad: 'each', side: true, bells: 1 }, sided)).m).toBe(undefined)
+  })
+})

@@ -24,7 +24,7 @@ import { estimate1RM, formulaOf } from './onerm.js'
 import { entriesForExercise, metricRowsForEntry, modeOf, workoutAt } from './history.js'
 import { isSideSet } from './workout-model.js'
 import { isConditioning } from './conditioning.js'
-import { bellsIn, currentDbLoad, dumbbellsOf, isOneArm, workoutAs } from './dumbbells.js'
+import { bellsFor, currentDbLoad, dumbbellsOf, isOneArm, workoutAs } from './dumbbells.js'
 import { goalTypeOf } from './goals.js'
 import { KIT, REACH, RECENT, RIR, coreOf, fromBar, toBar } from './infer-weight.js'
 
@@ -133,7 +133,7 @@ export function outgrown(S, id, ev = evidenceOf(S)) {
   const cfg = cfgOf(ex)
   const seen = ev.logged.has(id) ? recentTop(S, id, ev.formula, ev.now) : null
   // One bell's: a two-bell lift logged as both together is halved.
-  const own = seen ? (seen.as === 'total' && bellsIn(cfg) === 2 ? seen.top / 2 : seen.top) : null
+  const own = seen ? (seen.as === 'total' && bellsFor(S, cfg) === 2 ? seen.top / 2 : seen.top) : null
   const base = { cap: ev.cap, reps, need, own }
   if (own != null && own >= need - 1e-9) return { ...base, by: 'own', from: null, reach: null, pred: null }
   if (!plain(ex) || (own != null && own < ROOM * need)) return null
