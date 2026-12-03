@@ -21,31 +21,38 @@ let openedAt = 0
 let timer = null
 let anim = null      // the how-to playing
 
-// Messages to the phone go one at a time, a little apart, and one the watch would not take is
-// tried again for a while. (Measured: sends do go out at once; a message that reached the phone
-// 4 s late was held there, by WatchLinkReceiver, not here.)
-const GAP_MS = 100
+// Messages to the phone go out at once, one after the other. One the watch would not take waits
+// at the head and is tried again (up to 20 times): by the next message either way, by a timer
+// while the screen is on. Measured on the Bip 6: about 9 s after the last touch the page's timers
+// stop while messages from the phone still come, so nothing may wait on a timer alone; and a
+// timer with a period of 0 never fires at all.
+const RETRY_MS = 200
 const outQ = []
-let lastOut = 0
 let outTimer = null
-const sends = []     // --dev: [ms since the page began, result, queued] of the last sends, for "sendlog"
+const sends = []     // --dev: [ms since the page began, what happened, ...] of the last sends and ticks
 const began = Date.now()
-function sendHead() {
-  if (!outQ.length || Date.now() - lastOut < GAP_MS) return
-  const o = outQ[0]
-  let ok = false
-  try { ok = ble.send(o.buf, o.buf.byteLength) } catch (e) { ok = 'x' }
-  lastOut = Date.now()
-  if (DEV) { sends.push([lastOut - began, ok === true ? 1 : ok === false ? 0 : String(ok), outQ.length]); if (sends.length > 24) sends.shift() }
-  if (ok === true || ++o.tries >= 20) outQ.shift()
+const TRACE = 'trace.json'   // --dev: those of the last run, told on the next open
+function trace(ev) {
+  if (!DEV) return
+  sends.push([Date.now() - began].concat(ev))
+  if (sends.length > 40) sends.shift()
+}
+function drain() {
+  while (outQ.length) {
+    const o = outQ[0]
+    let ok = false
+    try { ok = ble.send(o.buf, o.buf.byteLength) } catch (e) { ok = 'x' }
+    trace(['s', ok === true ? 1 : ok === false ? 0 : String(ok), outQ.length])
+    if (ok !== true && ++o.tries < 20) break
+    outQ.shift()
+  }
 }
 function pump() {
-  sendHead()
+  drain()
   if (!outQ.length || outTimer) return
-  // A timer that repeats, stopped once all went out: on the Bip 6 one that does not (a period of
-  // 0) never fired, and everything after waited behind it.
-  outTimer = createTimer(GAP_MS, GAP_MS, () => {
-    sendHead()
+  outTimer = createTimer(RETRY_MS, RETRY_MS, () => {
+    trace(['p', outQ.length])
+    drain()
     if (!outQ.length) { stopTimer(outTimer); outTimer = null }
   })
 }
@@ -90,6 +97,8 @@ function onData(index, data, size) {
       else showProgress()
       return
     }
+    trace(['r', f.body[0]])
+    pump()
     if (DEV && f.body[0] === 65) press(utf8Decode(f.body.slice(1)))
     let msg = null
     try { msg = JSON.parse(utf8Decode(f.body)) } catch (e) { return }
@@ -873,6 +882,7 @@ Page({
       now: () => Date.now()
     })
     report({ page: 'open' })
+    if (DEV) report({ before: readFile(TRACE).slice(-1500) })
     draw()
     try { onGesture({ callback: gesture }) } catch (e) { /* buttons only */ }
     ble.createConnect(onData)
@@ -882,7 +892,12 @@ Page({
     })
     sendOpen()
     timer = createTimer(1000, 1000, () => {
+      if (DEV) {
+        trace(['t', outQ.length, !!outTimer])
+        try { writeFileSync({ path: TRACE, data: new Uint8Array(utf8Encode(JSON.stringify(sends))).buffer }) } catch (e) { /* only the trace */ }
+      }
       if (!sidePort && Date.now() - openedAt >= 5000) sendOpen()
+      pump()
       box.tick()
       // Older sets: asked again until the phone answers.
       if (view === 'older' && !box.older && Date.now() % 3000 < 1000) box.askOlder()
