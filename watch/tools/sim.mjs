@@ -11,7 +11,8 @@
 //   node watch/tools/sim.mjs press <name>    a button, by the names of watch.py act
 //   node watch/tools/sim.mjs got [n]         the last n messages from the watch (default 5)
 //   node watch/tools/sim.mjs shot <out.png>  the watch's screen
-//   node watch/tools/sim.mjs pic <name> <png> a picture the watch asked for, as the phone sends it
+//   node watch/tools/sim.mjs pic <name> <png>…  a how-to the watch asked for, its frames, as the phone
+//                                            sends it (each frame shown for half a second)
 //
 // The simulator must be running with a watch started (its Emulator button) and signed in to a Zepp
 // account. Messages the phone sends are in README.md ("Messages"); `phone.mjs sent` prints real ones.
@@ -110,9 +111,11 @@ switch (cmd) {
     await phone(`fakePhone.send(${JSON.stringify('A' + args[0])}), true`)
     break
   case 'pic': {
-    if (!args[1]) die('pic takes the name the watch asked for and a PNG file')
-    const bytes = readFileSync(args[1])
-    await phone(`fakePhone.send(${JSON.stringify(JSON.stringify({ t: 'pi', n: args[0], z: bytes.length }))}), true`)
+    if (!args[1]) die('pic takes the name the watch asked for and PNG files, its frames')
+    const frames = args.slice(1).map(f => readFileSync(f))
+    const bytes = Buffer.concat(frames)
+    const head = { t: 'pi', n: args[0], z: bytes.length, f: frames.map(b => b.length), d: frames.map(() => 500), s: frames[0].readUInt32BE(16) }
+    await phone(`fakePhone.send(${JSON.stringify(JSON.stringify(head))}), true`)
     // As the phone does (frontend/src/lib/watch-pics.js): "D", where it goes, up to 3000 bytes.
     for (let at = 0; at < bytes.length; at += 3000) {
       const part = bytes.subarray(at, at + 3000)

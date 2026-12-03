@@ -175,7 +175,7 @@ describe('the exercise list, combos and moving about', () => {
   it('lists the exercises with their work sets done and whether any row is left', () => {
     const S = two()
     expect(exerciseList(S.active, S).map(x => x.slice(1, 6))).toEqual([[1, 2, 'chest', 0, 1], [0, 2, '', 1, 1]])
-    expect(exerciseList(S.active, S).map(x => x[6])).toEqual(['p1029m.png', ''])
+    expect(exerciseList(S.active, S).map(x => x[6])).toEqual(['h1029m', ''])
     S.active.entries[0].sets[2].done = true
     expect(exerciseList(S.active, S)[0].slice(1, 6)).toEqual([2, 2, 'chest', 0, 0])
     expect(watchState(S)).toMatchObject({ a: 1, ss: 's1', ls: exerciseList(S.active, S), p: [2, 2] })

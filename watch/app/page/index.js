@@ -7,18 +7,19 @@ import { createTimer, stopTimer } from '@zos/timer'
 import { onGesture, offGesture, GESTURE_UP, GESTURE_DOWN, GESTURE_LEFT, GESTURE_RIGHT } from '@zos/interaction'
 import * as page from '@zos/page'
 import { SIDE, clock, createOutbox, kindOf, ratings, secs, statusOf } from '../lib/outbox'
-import { createPics } from '../lib/pics'
+import { createPics, frameFile } from '../lib/pics'
 import { TYPE_OPEN, TYPE_CLOSE, TYPE_MESSAGE, PHONE_PORT, openFrame, closeFrame, messageFrame, readFrame, utf8Decode, utf8Encode } from '../lib/wire'
 import { DEV } from '../lib/dev'
 
 const FILE = 'pending.json'
-const PICS = 'pics.json'
+const PICS = 'howto.json'
 
 let box = null
 let pics = null
 let sidePort = 0
 let openedAt = 0
 let timer = null
+let anim = null      // the how-to playing
 
 function transmit(buf) {
   try { return ble.send(buf, buf.byteLength) } catch (e) { return false }
@@ -53,11 +54,15 @@ function onData(index, data, size) {
     sidePort = 0
   } else if (f.type === TYPE_MESSAGE) {
     // A piece of a picture: "D" and bytes, no JSON.
-    if (f.body[0] === 68) { if (pics.onPiece(f.body)) draw(); return }
+    if (f.body[0] === 68) {
+      if (pics.onPiece(f.body)) draw()
+      else showProgress()
+      return
+    }
     if (DEV && f.body[0] === 65) press(utf8Decode(f.body.slice(1)))
     let msg = null
     try { msg = JSON.parse(utf8Decode(f.body)) } catch (e) { return }
-    if (msg && msg.t === 'pi') { pics.onStart(msg); return }
+    if (msg && msg.t === 'pi') { pics.onStart(msg); if (msg.z > 0) showProgress(); else draw(); return }
     box.onMessage(msg)
     wantPics()
     draw()
@@ -556,12 +561,43 @@ function buildPic(st) {
   const top = resting ? 'Next · ' : (picI + 1) + '/' + ls.length + ' · ' + (isCur ? pos(st) : x[5] ? x[1] + '/' + x[2] + ' sets' : 'No sets left')
   text('pt', { x: 40, y: 24, w: 310, h: 40, color: GRAY }, resting ? top + clock(box.restLeft()) : top, 'picback')
   actions.picback = () => { view = picFrom }
-  const has = x[6] && pics.has(x[6])
-  const src = has ? 'data://' + x[6] : m ? 'm_' + x[3] + '.png' : null
-  if (src) tappable(add(widget.IMG, { x: 70, y: 68, w: 250, h: 250, src: src }), 'picback')
-  else text('', { x: 70, y: 68, w: 250, h: 250, color: GRAY }, 'No picture', 'picback')
+  const info = x[6] ? pics.info(x[6]) : null
+  if (info) {
+    // The how-to from the phone, its frames one after the other.
+    const z = Math.min(250, info.size)
+    const img = tappable(add(widget.IMG, { x: 195 - Math.round(z / 2), y: 68 + Math.round((250 - z) / 2), w: z, h: z, src: 'data://' + frameFile(x[6], 0) }), 'picback')
+    // Each frame for as long as the phone says: a pose held, then the move.
+    let i = 0
+    const next = () => {
+      anim = createTimer(info.d[i], 0, () => {
+        stopAnim()
+        i = (i + 1) % info.frames
+        try { img.setProperty(prop.SRC, 'data://' + frameFile(x[6], i)) } catch (e) { /* stays on this frame */ }
+        next()
+      })
+    }
+    if (info.frames > 1) next()
+  } else if (x[6] && !pics.none(x[6])) {
+    text('pp', { x: 70, y: 68, w: 250, h: 250, color: GRAY, text_style: text_style.WRAP }, progressText(x[6]), 'picback')
+  } else if (m) {
+    // An exercise with no how-to (one of your own): the muscles it works.
+    tappable(add(widget.IMG, { x: 70, y: 68, w: 250, h: 250, src: 'm_' + x[3] + '.png' }), 'picback')
+  } else text('', { x: 70, y: 68, w: 250, h: 250, color: GRAY }, 'No how-to', 'picback')
   text('', { x: 30, y: 324, w: 330, h: 40, text_size: 28, text_style: text_style.ELLIPSIS }, x[0], 'picback')
   if (m) text('', { y: 364, h: 30, text_size: 22, color: m[1] }, m[0], 'picback')
+}
+
+function progressText(n) {
+  const p = pics.progress(n)
+  return p === null ? 'How-to from the phone…' : 'How-to from the phone… ' + Math.round(p * 100) + '%'
+}
+function showProgress() {
+  const x = view === 'pic' && box.st && box.st.ls ? box.st.ls[picI] : null
+  if (x && x[6]) set('pp', progressText(x[6]))
+}
+function stopAnim() {
+  if (anim) stopTimer(anim)
+  anim = null
 }
 
 const notDone = st => (st.ls || []).reduce((a, x) => a + Math.max(0, x[2] - x[1]), 0)
@@ -666,11 +702,12 @@ function draw() {
   const saved = box.note && box.note.t === 'saved' ? box.note.p.id : null
   const x = st && st.ls ? st.ls[view === 'pic' ? picI : exdI] : null
   const now = shape(st, [view, kind, saved, box.quiet, !!r, r && r.p, r && r.sw, st && weightOnly(st), box.fx && box.fx.e, box.canFix(),
-    !!box.hold, !!box.sum, view === 'older' && box.older, view === 'exd' && exdI, view === 'pic' && [picI, picFrom, x && x[6] && pics.has(x[6])],
+    !!box.hold, !!box.sum, view === 'older' && box.older, view === 'exd' && exdI, view === 'pic' && [picI, picFrom, x && x[6] && pics.has(x[6]), x && x[6] && pics.none(x[6])],
     view === 'fin' || (st && st.a === 2) ? line : null])
   if (now !== drawn) {
     const scrolled = drawn && JSON.parse(drawn)[1][0] !== view
     drawn = now
+    stopAnim()
     widgets.forEach(w => deleteWidget(w))
     widgets = []
     live = {}
@@ -804,6 +841,7 @@ Page({
       if (view === 'older' && !box.older && Date.now() % 3000 < 1000) box.askOlder()
       wantPics()
       draw()
+      showProgress()
     })
   },
   onResume() {
@@ -813,6 +851,7 @@ Page({
   onDestroy() {
     report({ page: 'close' })
     if (timer) stopTimer(timer)
+    stopAnim()
     stopRepeat()
     try { offGesture() } catch (e) { /* none */ }
     try { if (vibrator) vibrator.stop() } catch (e) { /* nothing to stop */ }

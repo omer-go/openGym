@@ -5,7 +5,7 @@ import { useUI } from '../store/useUI.js'
 import { MOBILE, isAndroid, onAppActive } from './mobile.js'
 import { t } from './i18n-core.js'
 import { addSet, checkMove, checkRest, checkSet, doneOf, exKey, goTo, liveSession, nudgeFor, olderSets, restState, setKey, skipWarm, tickLog, undoLog, watchState, writeFix, writeLog } from './watch-link.js'
-import { picOf, pictureBytes, pieces, toBase64 } from './watch-pics.js'
+import { howToBytes, picOf, pieces, toBase64 } from './watch-pics.js'
 
 let pluginP = null
 // In an object: the plugin proxy answers any property, `then` too, and would be awaited forever.
@@ -200,11 +200,11 @@ async function onPicture(msg) {
   if (!pic) return sendOther({ t: 'pi', n: msg.n, z: 0 })
   picBusy = true
   try {
-    const bytes = await pictureBytes(pic.id, pic.figure)
-    if (!bytes) return sendOther({ t: 'pi', n: msg.n, z: 0 })
-    await sendOther({ t: 'pi', n: msg.n, z: bytes.length })
+    const h = await howToBytes(pic.id, pic.figure)
+    if (!h) return sendOther({ t: 'pi', n: msg.n, z: 0 })
+    await sendOther({ t: 'pi', n: msg.n, z: h.bytes.length, f: h.f, d: h.d, s: h.size })
     const p = await plugin()
-    for (const piece of pieces(bytes)) {
+    for (const piece of pieces(h.bytes)) {
       await p?.link.sendBytes({ b64: toBase64(piece) })
       await new Promise(r => setTimeout(r, 40))
     }

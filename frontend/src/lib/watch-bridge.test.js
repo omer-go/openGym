@@ -143,8 +143,8 @@ describe('watch bridge', () => {
       expect(t.sent.at(-1)).toMatchObject({ t: 'ol', o: [{ s: 's1|0|c_a|0|2', w: 62.5, r: 7, e: 2 }] })
     })
     it('says there is no picture of an exercise it does not have', async () => {
-      await tell({ t: 'pic', n: 'p1029m.png' })
-      expect(t.sent.at(-1)).toEqual({ t: 'pi', n: 'p1029m.png', z: 0 })
+      await tell({ t: 'pic', n: 'h1029m' })
+      expect(t.sent.at(-1)).toEqual({ t: 'pi', n: 'h1029m', z: 0 })
       expect(t.bytes).toEqual([])
     })
   })

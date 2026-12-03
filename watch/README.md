@@ -29,7 +29,7 @@ turned off in Settings.
 
     app/            the Zepp OS app
       lib/outbox.js   what the watch knows and still owes the phone
-      lib/pics.js     exercise pictures the phone sends, kept in files
+      lib/pics.js     exercise how-tos the phone sends, kept in files
       lib/wire.js     frames and UTF-8
       page/index.js   the screen
     test/           node --test watch/test/*.mjs
@@ -79,7 +79,7 @@ JSON in UTF-8. Watch to phone:
     {"t":"fin", k, id, x}                   finish workout x (its session id)
     {"t":"start", k, id, r}                 start today's workout: r the routine ids, joined by ','
     {"t":"old", k}                          the last sets done, for Fix
-    {"t":"pic", k, n}                       picture n of an exercise
+    {"t":"pic", k, n}                       how-to n of an exercise (its frames)
 
 `k` is a secret the phone made up and hands to the watch, so another app on the phone cannot log
 sets; `id` is at most 40 of `A-Z a-z 0-9 _ -`; `e` is the rating or null, `ek` which kind it is.
@@ -114,7 +114,7 @@ end. A command for a rest whose `id` is no longer current is answered with `ack`
 nothing, so a repeat never adds time twice. The watch sends one at a time.
 
 With `a` 1 or 2 it also carries `ss`, the session id, and `ls`, the exercises: for each `[name,
-sets done, sets, muscle group, unit, open, picture name, exercise id]`. Exercises of one unit (a
+sets done, sets, muscle group, unit, open, how-to name, exercise id]`. Exercises of one unit (a
 superset, a circuit) share `unit`; `open` 0 when no set is left. With `a` 1, `cb: [position,
 count]` when the set's unit has more than one exercise: a combo. With `a` 0 and nothing on the
 phone, `td` is today's planned workout, `{x: name, n: exercises, r: routine ids}`, for Start.
@@ -126,17 +126,28 @@ it there (also a skip of the only set left), `bad` values. A skip removes any se
 `{"t":"ol", o}` answers `old`: up to 10 sets done, latest first, a side each, with the fields of
 `f`. Fix acts on any of them.
 
-## Exercise pictures
+## Exercise how-tos
 
-The watch asks for the picture of the exercise it shows (and the next few) with `pic`, one at a
-time. The phone answers `{"t":"pi", n, z}`, the name and size in bytes (`z` 0: there is none, and
-it is not asked for again), then the PNG itself in binary pieces: `D`, where the piece goes (u32
-little endian), then up to 3,000 bytes. The phone draws the exercise's picture on white at 250×250
-(`frontend/src/lib/watch-pics.js`); `WatchLinkPlugin.sendBytes` sends a piece. A picture not all
-there after 8 seconds is asked for again. The watch keeps the last 16 in files and shows them with
-`data://`. Until one is there it shows the drawing of the muscle group, from `assets/bip6/m_*.png`.
+The watch shows each exercise's how-to, the same animation as in the app, as a short loop of
+frames. It asks for the one of the exercise it shows (and then the next ones) with `pic`, one at a
+time. The phone answers `{"t":"pi", n, z, f, d, s}`: the name, the size in bytes (`z` 0: there is
+none, and it is not asked for again), the size of each frame, how long each shows in milliseconds,
+and how wide a frame is. Then the frames themselves, one after the other, in binary pieces: `D`,
+where the piece goes (u32 little endian), then up to 3,000 bytes. `WatchLinkPlugin.sendBytes`
+sends a piece. A how-to not all there after 8 seconds is asked for again.
 
-Swipe up on a set (or during the rest) for the picture, left and right for the next and the
+The phone (`frontend/src/lib/watch-pics.js`) takes 12 frames spread over the app's animation (the
+MP4 loop, or the animated WebP of the Android release), drops a frame that repeats the one before
+and shows that one longer instead, and writes each as a PNG with a palette, at most 250 pixels
+wide: about 30 to 45 KB for an exercise of the 180-pixel animations in the repository. When the
+animation cannot be read it sends the still alone. It keeps the last few, so a repeat is
+answered at once.
+
+The watch keeps the last 12 in files, `<name>_<i>.png`, and plays them with `data://`. While one
+comes it shows how much is there; an exercise with no how-to (one of your own) shows the drawing
+of its muscle group, from `assets/bip6/m_*.png`.
+
+Swipe up on a set (or during the rest) for the how-to, left and right for the next and the
 previous exercise, down to go back. A combo counts as one stop.
 
 ## Rest timer
@@ -205,7 +216,7 @@ place of Gadgetbridge and openGym, and drives it over the simulator's DevTools p
     node watch/tools/sim.mjs got                       # what the watch sent: log, dbg, …
     node watch/tools/sim.mjs shot out.png              # its screen
 
-    node watch/tools/sim.mjs pic p0025m.png some.png   # answer the watch's pic with a PNG
+    node watch/tools/sim.mjs pic h0025m a.png b.png    # answer the watch's pic with these frames
 
 The simulator takes the frame header off and puts it on, so the fake phone sees only the JSON.
 The watch's screen is a window of its own that DevTools cannot reach: swipe with `press swl` and
