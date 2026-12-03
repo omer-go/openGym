@@ -214,6 +214,17 @@ function setView(S, A, at) {
     const n = st.tm ? e.sets.filter(s => !isWarmupRow(s)).indexOf(row) + 1 : st.n[0]
     st.l = lastTime(S, e, st.ek, n, st.sd, st.tm)
   }
+  // A left/right row: either side may go first. o is the other side while it is still to do, with
+  // its own values, for the watch to switch to (it does that by itself, as it looks by itself).
+  const row = A.entries[at.idx].sets[at.i]
+  if (!st.no && at.sd && isSideSet(row)) {
+    const od = at.sd === 'L' ? 'R' : 'L'
+    const q = row.sides[od]
+    if (!q.done) {
+      st.o = { w: Number(q.w) || 0, r: Number(q.r) || 0, e: st.ek !== 'none' && q[st.ek] != null ? q[st.ek] : null }
+      if (!st.wu) st.o.l = lastTime(S, A.entries[at.idx], st.ek, st.n[0], od, st.tm)
+    }
+  }
   return st
 }
 
@@ -371,9 +382,9 @@ function writeSide(e, i, sd, { w, r, effort }, cascade) {
 }
 
 /**
- * Writes the logged values into a draft of S, the way typing them in the row would. Of a left
- * side, the right one that is still to do follows where it was the same as the left: it comes
- * straight after, and is most often done with the same weight and reps.
+ * Writes the logged values into a draft of S, the way typing them in the row would. Of one side,
+ * the other one that is still to do follows where it was the same: it comes straight after, and
+ * is most often done with the same weight and reps. Either side may go first.
  */
 export function writeLog(S, { idx, i, sd, w, r, effort, sec }) {
   const e = S.active.entries[idx]
@@ -391,17 +402,18 @@ export function writeLog(S, { idx, i, sd, w, r, effort, sec }) {
     return
   }
   if (sd) {
+    const od = sd === 'L' ? 'R' : 'L'
     const was = e.sets[i].sides[sd]
-    const other = e.sets[i].sides.R
-    const follow = sd === 'L' && !other.done
+    const other = e.sets[i].sides[od]
+    const follow = !other.done
     const fw = follow && (Number(other.w) || 0) === (Number(was.w) || 0)
     const fr = follow && (Number(other.r) || 0) === (Number(was.r) || 0)
     writeSide(e, i, sd, { w, r, effort }, true)
-    if (fw && (Number(e.sets[i].sides.R.w) || 0) !== w) {
-      e.sets[i] = setSideField(e.sets[i], 'R', 'w', w)
-      e.sets = cascadeWeight(e.sets, i, w, 'R', e.target?.backoffStep)
+    if (fw && (Number(e.sets[i].sides[od].w) || 0) !== w) {
+      e.sets[i] = setSideField(e.sets[i], od, 'w', w)
+      e.sets = cascadeWeight(e.sets, i, w, od, e.target?.backoffStep)
     }
-    if (fr) e.sets[i] = setSideField(e.sets[i], 'R', 'r', r)
+    if (fr) e.sets[i] = setSideField(e.sets[i], od, 'r', r)
     return
   }
   writeWeight(e, i, w, true)

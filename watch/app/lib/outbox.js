@@ -190,7 +190,28 @@ export function createOutbox(io, saved) {
     }
   }
 
-  function take(st) {
+  // A left/right row may start with either side. The phone shows the left first and sends the
+  // right as o while it is still to do; the watch switches by itself, as it looks by itself, and
+  // the log names the side done. flip: the row (its key without the side) switched on the watch.
+  let flip = null
+  const rowKey = s => s.slice(0, s.lastIndexOf('|'))
+  function sided(st) {
+    if (!flip || st.a !== 1 || !st.sd || rowKey(st.s) !== flip) return st
+    if (!st.o) { flip = null; return st }   // the other side is done, or the row is no longer two
+    const od = st.sd === 'L' ? 'R' : 'L'
+    const v = {}
+    for (const f in st) if (f !== 'o' && f !== 'l') v[f] = st[f]
+    v.sd = od
+    v.s = flip + '|' + od
+    v.w = st.o.w
+    v.r = st.o.r
+    v.e = st.o.e
+    if (st.o.l !== undefined) v.l = st.o.l
+    return v
+  }
+
+  function take(raw) {
+    const st = sided(raw)
     const old = box.st
     box.st = st
     if (box.hold && (st.a !== 1 || st.s !== box.hold.s)) box.hold = null   // done or changed on the phone
@@ -340,6 +361,27 @@ export function createOutbox(io, saved) {
   box.key = () => k
   /** Asks the phone for the sets done, for Older sets. Not kept: asked again while it is open. */
   box.askOlder = () => (k ? io.send({ t: 'old', k: k }) : false)
+
+  /** Switches the set on the screen to the other side of its row, and back. Values changed on the watch stay. */
+  box.switchSide = () => {
+    const st = box.st
+    if (!st || st.a !== 1 || st.no || !st.sd || box.pending || box.hold) return false
+    const row = rowKey(st.s)
+    if (flip === row) flip = null
+    else if (st.o) flip = row
+    else return false
+    const w = box.w !== st.w ? box.w : null
+    const r = box.r !== st.r ? box.r : null
+    show()
+    if (w !== null) box.w = w
+    if (r !== null) box.r = r
+    return true
+  }
+  /** Whether the set on the screen can switch to its other side. */
+  box.canSwitch = () => {
+    const st = box.st
+    return !!(st && st.a === 1 && !st.no && st.sd && (st.o || flip === rowKey(st.s)))
+  }
 
   box.step = (f, dir) => {
     const st = box.st

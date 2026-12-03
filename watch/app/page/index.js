@@ -300,7 +300,17 @@ function frame(st) {
 function tile(f, x, w, value, unit, sd) {
   button(f === 'w' ? 'tw' : 'tr', { x: x, y: 158, w: w, h: 90, text: '' }, () => { view = 'adj' })
   text(f, { x: x, y: 162, w: w, h: 56, text_size: sizeFor(value, 50) }, value, 'adj')
-  if (sd) {
+  if (sd && box.canSwitch()) {
+    // Either side may go first: L | R, the one on the screen lit, and a tap on it switches.
+    const pw = 96, px = x + (w - pw) / 2
+    tappable(rect({ x: px, y: 217, w: pw, h: 26, radius: 13 }, 0x3a3a3c), 'side')
+    tappable(rect({ x: sd === 'L' ? px : px + pw / 2, y: 217, w: pw / 2, h: 26, radius: 13 }, LIME), 'side')
+    text('', { x: px, y: 216, w: pw / 2, h: 28, text_size: 20, color: sd === 'L' ? INK : GRAY }, 'L', 'side')
+    text('', { x: px + pw / 2, y: 216, w: pw / 2, h: 28, text_size: 20, color: sd === 'R' ? INK : GRAY }, 'R', 'side')
+    // The strip under the number, wider than the pill: easier to hit.
+    tappable(add(widget.TEXT, { x: x, y: 210, w: w, h: 38, text: '' }), 'side')
+    actions.side = () => box.switchSide()
+  } else if (sd) {
     // Which side: a pill, as it is easy to miss that Right is a set of its own.
     const pw = 96
     tappable(rect({ x: x + (w - pw) / 2, y: 217, w: pw, h: 26, radius: 13 }, LIME), 'adj')
@@ -734,7 +744,7 @@ function build(st, kind, line) {
 }
 
 // What the buttons and fixed texts depend on. The values and some lines change in place.
-const shape = (st, more) => JSON.stringify([st && [st.a, st.s, st.x, st.n, st.p, st.no, st.ek, st.e, st.u, st.bw, st.side, st.sd, st.wu, st.g, st.l, st.tm, st.f && st.f.s, st.cb, st.td, st.ls], more,
+const shape = (st, more) => JSON.stringify([st && [st.a, st.s, st.x, st.n, st.p, st.no, st.ek, st.e, st.u, st.bw, st.side, st.sd, st.wu, st.g, st.l, st.tm, st.f && st.f.s, st.cb, st.td, st.ls, box.canSwitch()], more,
   box.lk && [box.lk.i, !!box.lk.pv]])
 
 // Which sub-screens belong to what: the set (Change), the set being fixed (Fix), or the workout.

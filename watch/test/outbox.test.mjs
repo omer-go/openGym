@@ -645,3 +645,33 @@ test('buzzes twice for a set that comes at once: the other side, the next of a c
   rest.box.onMessage({ ...combo, s: 'ws|0|bench|2|4', ack: 'id1', rt: { id: 'r1', l: 60000, T: 90000 } })
   assert.deepEqual(rest.buzzes, [])
 })
+
+test('a left/right set can start with the right side, and switch back', () => {
+  const L = { ...ST, s: 'ws|0|sldl|0|3|L', sd: 'L', w: 20, r: 10, l: [20, 10, 2], o: { w: 22.5, r: 9, e: null, l: [22.5, 9, 1] } }
+  const r = rig(); r.box.onMessage(L); r.time += 1000
+  assert.equal(r.box.canSwitch(), true)
+  assert.equal(r.box.switchSide(), true)
+  assert.equal(r.box.st.sd, 'R')
+  assert.equal(r.box.st.s, 'ws|0|sldl|0|3|R')
+  assert.deepEqual([r.box.w, r.box.r, r.box.st.l], [22.5, 9, [22.5, 9, 1]])
+  r.box.onMessage(L)                          // the phone says the same again: still the right
+  assert.equal(r.box.st.sd, 'R')
+  r.box.step('r', 1)
+  assert.equal(r.box.switchSide(), true)      // back to the left; reps changed here stay
+  assert.deepEqual([r.box.st.sd, r.box.w, r.box.r], ['L', 20, 10])
+  r.box.switchSide()
+  r.time += 1000                              // a double tap does not log a set just switched to
+  assert.equal(r.box.log(2), true)
+  assert.deepEqual(r.logs()[0], { t: 'log', k: 'K', id: 'id1', s: 'ws|0|sldl|0|3|R', w: 22.5, r: 9, e: 2, ek: 'rir' })
+  // Right done: the phone shows the left, with nothing to switch to.
+  r.box.onMessage({ ...L, o: undefined, ack: 'id1' })
+  assert.equal(r.box.st.sd, 'L')
+  assert.equal(r.box.canSwitch(), false)
+  assert.equal(r.box.switchSide(), false)
+})
+
+test('a set without sides does not switch', () => {
+  const r = ready()
+  assert.equal(r.box.canSwitch(), false)
+  assert.equal(r.box.switchSide(), false)
+})

@@ -385,6 +385,29 @@ describe('left and right', () => {
     undoLog(S, 0, 0, 'L')
     expect(S.active.entries[0].sets[0].at).toBe(undefined)
   })
+  it('sends the other side while it is to do, for the watch to start with it', () => {
+    const S = S2(two({}, { w: 62.5, r: 7, rir: 1 }), two())
+    expect(watchState(S).o).toEqual({ w: 62.5, r: 7, e: 1, l: null })
+    S.active.entries[0].sets[0].sides.R.done = true
+    expect(watchState(S)).toMatchObject({ sd: 'L' })
+    expect(watchState(S).o).toBe(undefined)
+  })
+  it('logs Right first, and Left follows it, then comes next', () => {
+    const S = S2()
+    const v = checkSet(S, msg(S, 'log', 'R', { w: 65, r: 9, e: 1 }))
+    expect(v).toMatchObject({ status: 'ok', sd: 'R', w: 65, r: 9 })
+    writeLog(S, v)
+    expect(tickLog(S, 0, 0, 5, 'R')).toEqual({ stop: false, rest: null })
+    const r0 = S.active.entries[0].sets[0]
+    expect(r0.sides.R).toMatchObject({ w: 65, r: 9, rir: 1, done: true })
+    expect(r0.sides.L).toMatchObject({ w: 65, r: 9, done: false })   // Left starts where Right ended
+    expect(S.active.entries[0].sets[1].sides.R.w).toBe(65)
+    expect(watchState(S)).toMatchObject({ s: 's1|0|c_a|0|2|L', sd: 'L', w: 65, r: 9 })
+    expect(watchState(S).o).toBe(undefined)
+    writeLog(S, checkSet(S, msg(S, 'log', 'L', { w: 65, r: 9 })))
+    expect(tickLog(S, 0, 0, 9, 'L').rest).not.toBe(null)
+    expect(S.active.entries[0].sets[0].done).toBe(true)
+  })
   it('takes a side that does not match the row as stale', () => {
     const S = S2()
     expect(checkSet(S, { ...msg(S, 'log'), s: 's1|0|c_a|0|2' }).reason).toBe('stale')
