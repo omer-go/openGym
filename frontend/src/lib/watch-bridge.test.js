@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const t = vi.hoisted(() => ({ bytes: [], moved: [], nudges: [], sub: null, S: null, flush: true, sent: [], hear: null, failSend: false, timer: null, added: [], skipped: 0, resumed: 0, ui: null, gate: null, work: null, rests: [] }))
+const t = vi.hoisted(() => ({ handled: [], bytes: [], moved: [], nudges: [], sub: null, S: null, flush: true, sent: [], hear: null, failSend: false, timer: null, added: [], skipped: 0, resumed: 0, ui: null, gate: null, work: null, rests: [] }))
 vi.mock('./mobile.js', () => ({ MOBILE: true, isAndroid: async () => true, onAppActive: () => {} }))
 vi.mock('@capacitor/core', () => ({
   registerPlugin: () => ({
@@ -8,6 +8,7 @@ vi.mock('@capacitor/core', () => ({
     nudge: async n => { t.nudges.push(n) },
     send: async ({ json }) => { await t.gate; if (t.failSend) throw new Error('no link'); t.sent.push(JSON.parse(json)) },
     sendBytes: async ({ b64 }) => { t.bytes.push(b64) },
+    handled: async () => { t.handled.push(t.sent.length) },
     addListener: async (_, fn) => { t.hear = fn; return { remove() {} } }
   })
 }))
@@ -54,7 +55,7 @@ describe('watch bridge', () => {
   beforeEach(async () => {
     const kept = {}
     vi.stubGlobal('localStorage', { getItem: k => kept[k] ?? null, setItem: (k, v) => { kept[k] = String(v) } })
-    Object.assign(t, { bytes: [], moved: [], nudges: [], work: null, rests: [], timer: null, added: [], skipped: 0, resumed: 0, flush: true, failSend: false, hear: null })
+    Object.assign(t, { handled: [], bytes: [], moved: [], nudges: [], work: null, rests: [], timer: null, added: [], skipped: 0, resumed: 0, flush: true, failSend: false, hear: null })
     const set = () => ({ w: 60, r: 8, done: false })
     t.S = { unit: 'kg', effort: 'rir', restSec: 90, workouts: [], active: { id: 's1', start: 1, cur: 0, entries: [
       { id: 'c_a', target: { mode: 'reps', sets: 2, reps: 8, weight: 60, inc: 2.5 }, sets: [set(), set()] }
@@ -136,6 +137,11 @@ describe('watch bridge', () => {
       await tell({ t: 'start', id: 's-1', r: 'r1' })
       expect(t.moved).toEqual([['r1']])
       expect(answers()).toMatchObject([{ ack: 's-1', a: 1 }])
+    })
+    it('says it has handled a message once its answer is out, so the next one can come', async () => {
+      await tell(log())
+      expect(answers()).toHaveLength(1)
+      expect(t.handled.at(-1)).toBe(t.sent.length)
     })
     it('sends the older sets when asked', async () => {
       await tell(log())

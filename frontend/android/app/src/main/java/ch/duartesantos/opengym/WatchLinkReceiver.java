@@ -37,7 +37,8 @@ public class WatchLinkReceiver extends BroadcastReceiver {
         } catch (JSONException | IllegalArgumentException e) {
             return;
         }
-        // Keeps the process awake for the page to answer, and no longer: the next message waits.
+        // A page asleep keeps the process awake to answer, until it has (WatchLinkPlugin.deliver):
+        // the next message waits meanwhile.
         PendingResult result = goAsync();
         if (!WatchLinkPlugin.deliver(json, result)) {
             result.finish();   // the app is closed; the watch keeps the set and asks again

@@ -284,7 +284,11 @@ export function startWatchLink(m) {
     const p = await plugin()
     if (!p || gone) return
     enabled = !!(await p.link.config()).enabled
-    const h = await p.link.addListener('watch', ({ json }) => { try { onMessage(JSON.parse(json)) } catch { /* not ours */ } })
+    const h = await p.link.addListener('watch', ({ json }) => {
+      try { onMessage(JSON.parse(json)) } catch { /* not ours */ }
+      // Answered: a page woken for it lets the next message through (WatchLinkPlugin.deliver).
+      chain.then(() => p.link.handled?.()).catch(() => {})
+    })
     if (gone) { h.remove(); return }
     offs.push(() => h.remove())
     const soon = () => {

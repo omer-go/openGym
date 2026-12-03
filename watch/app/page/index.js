@@ -21,26 +21,33 @@ let openedAt = 0
 let timer = null
 let anim = null      // the how-to playing
 
-// Messages to the phone go one at a time, a little apart: a second one sent right behind another
-// was lost (a log or a move behind a --dev report reached the phone only when sent again, 4 s
-// later). One that does not go out is tried again, a few times.
-const GAP_MS = 120
+// Messages to the phone go one at a time, a little apart, and one the watch would not take is
+// tried again for a while. (Measured: sends do go out at once; a message that reached the phone
+// 4 s late was held there, by WatchLinkReceiver, not here.)
+const GAP_MS = 100
 const outQ = []
 let lastOut = 0
 let outTimer = null
+const sends = []     // --dev: [ms since the page began, result, queued] of the last sends, for "sendlog"
+const began = Date.now()
+function sendHead() {
+  if (!outQ.length || Date.now() - lastOut < GAP_MS) return
+  const o = outQ[0]
+  let ok = false
+  try { ok = ble.send(o.buf, o.buf.byteLength) } catch (e) { ok = 'x' }
+  lastOut = Date.now()
+  if (DEV) { sends.push([lastOut - began, ok === true ? 1 : ok === false ? 0 : String(ok), outQ.length]); if (sends.length > 24) sends.shift() }
+  if (ok === true || ++o.tries >= 20) outQ.shift()
+}
 function pump() {
-  while (outQ.length && !outTimer) {
-    const wait = lastOut + GAP_MS - Date.now()
-    if (wait > 0) {
-      outTimer = createTimer(wait, 0, () => { stopTimer(outTimer); outTimer = null; pump() })
-      return
-    }
-    const o = outQ[0]
-    let ok = false
-    try { ok = ble.send(o.buf, o.buf.byteLength) } catch (e) { ok = false }
-    lastOut = Date.now()
-    if (ok || ++o.tries >= 3) outQ.shift()
-  }
+  sendHead()
+  if (!outQ.length || outTimer) return
+  // A timer that repeats, stopped once all went out: on the Bip 6 one that does not (a period of
+  // 0) never fired, and everything after waited behind it.
+  outTimer = createTimer(GAP_MS, GAP_MS, () => {
+    sendHead()
+    if (!outQ.length) { stopTimer(outTimer); outTimer = null }
+  })
 }
 function transmit(buf) {
   if (outQ.length >= 20) outQ.shift()
@@ -108,7 +115,7 @@ function buzz(kind) {
     } catch (e) { /* the screen still says it */ }
   }
   once()
-  if (kind === 'next') { const t = createTimer(350, 0, () => { stopTimer(t); once() }) }
+  if (kind === 'next') { const t = createTimer(350, 350, () => { stopTimer(t); once() }) }   // a period of 0 never fires
 }
 
 // The page only runs while the screen is on, so a rest keeps it on until it is over.
@@ -166,6 +173,7 @@ const SWIPES = { swl: () => GESTURE_LEFT, swr: () => GESTURE_RIGHT, swu: () => G
 
 function press(name) {
   if (SWIPES[name]) { gesture(SWIPES[name]()); return }
+  if (name === 'sendlog') { report({ sends: sends.slice(), now: Date.now() - began }); return }
   report({ press: name, found: !!actions[name] })
   if (actions[name]) { actions[name](); draw() }
 }
@@ -595,7 +603,7 @@ function buildPic(st) {
     // Each frame for as long as the phone says: a pose held, then the move.
     let i = 0
     const next = () => {
-      anim = createTimer(info.d[i], 0, () => {
+      anim = createTimer(info.d[i], info.d[i], () => {   // a period of 0 never fires
         stopAnim()
         i = (i + 1) % info.frames
         try { img.setProperty(prop.SRC, 'data://' + frameFile(x[6], i)) } catch (e) { /* stays on this frame */ }
@@ -700,7 +708,9 @@ function build(st, kind, line) {
   if (view === 'main' && box.looking()) {
     const x = st.ls && st.ls[box.lk.i]
     if (box.lk.pv && box.lk.pv.a === 2) { exdI = box.lk.i; return buildExd(st) }
-    return message(x ? x[0] : '', 'Getting its next set…')
+    message(x ? x[0] : '', 'Getting its next set…')
+    button('lkback', { x: 60, y: 340, w: 270, h: 66, radius: 33, text: '‹ Current exercise' }, () => box.look(null))
+    return
   }
   if (st.a === 1 && view === 'adj' && !st.no) return buildAdj(st)
   if (view === 'fix' && box.fx) return buildFix()

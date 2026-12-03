@@ -69,16 +69,32 @@ public class WatchLinkPlugin extends Plugin {
         return prefs(c).getString("secret", "");
     }
 
-    /** Hands a message to the page. False when there is no page to hand it to. */
+    /**
+     * Hands a message to the page. False when there is no page to hand it to. Android hands this
+     * receiver the next message only once this one's broadcast is finished: a page on screen needs
+     * no time, and it goes at once; a page asleep keeps it until it says it has answered
+     * (handled()), or at most WatchLinkReceiver.HOLD_MS. Holding it 4 s each time made every
+     * message that came within 4 s of another wait for it.
+     */
     static boolean deliver(String json, BroadcastReceiver.PendingResult result) {
         WatchLinkPlugin p = instance;
         if (p == null || !p.hasListeners("watch")) return false;
-        synchronized (held) {
-            held.add(result);
+        boolean asleep = p.wakePage();
+        if (asleep) {
+            synchronized (held) {
+                held.add(result);
+            }
         }
-        p.wakePage();
         p.notifyListeners("watch", new JSObject().put("json", json));
+        if (!asleep) result.finish();
         return true;
+    }
+
+    /** The page has answered what it was handed: the next message may come. */
+    @PluginMethod
+    public void handled(PluginCall call) {
+        releaseAll();
+        call.resolve();
     }
 
     /**
@@ -86,9 +102,9 @@ public class WatchLinkPlugin extends Plugin {
      * message would wait for the phone to be opened. So it is told it is visible while it
      * answers, then told what is true again. Main thread only.
      */
-    private void wakePage() {
+    private boolean wakePage() {
         WebView page = getBridge().getWebView();
-        if (page == null || (awake == 0 && page.getWindowVisibility() == View.VISIBLE)) return;
+        if (page == null || (awake == 0 && page.getWindowVisibility() == View.VISIBLE)) return false;
         if (awake++ == 0) page.dispatchWindowVisibilityChanged(View.VISIBLE);
         main.postDelayed(() -> {
             // The window's own visibility was never touched: the user may have opened the app.
@@ -96,6 +112,7 @@ public class WatchLinkPlugin extends Plugin {
                 page.dispatchWindowVisibilityChanged(page.getWindowVisibility());
             }
         }, WatchLinkReceiver.HOLD_MS);
+        return true;
     }
 
     /** For a change made in the notification, which a sleeping page would not pass on. Main thread only. */
