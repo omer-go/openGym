@@ -869,14 +869,16 @@ function DbLoadPicker({ ex, cfg, value, onChange, perSide = false, onBells }) {
         <Button variant="ghost" onClick={() => setLeft(true)}>{t('Leave them')}</Button>
       </div>
     </div>}
-    {/* Done one side at a time, a leg holds two bells (a single-leg deadlift) and an arm one
-        (a concentration curl); the default is that, and this says otherwise. */}
-    {perSide && onBells && <>
-      <div className="small" style={{ margin: '0 0 6px' }}>{t('Per side, you hold')}</div>
+    {/* How many bells it is lifted with (lib/dumbbells.js bellsIn): two for most, one for a
+        goblet squat or a one-arm row; done one side at a time, two for a leg (a single-leg
+        deadlift) and one for an arm (a concentration curl). The default is that; this says otherwise. */}
+    {onBells && <>
+      <div className="small" style={{ margin: '0 0 6px' }}>{perSide ? t('Per side, you hold') : t('You hold')}</div>
       <Segmented className="seg-inline" value={String(bells)} onChange={v => onBells(Number(v))}
         options={[{ value: '1', label: t('One') }, { value: '2', label: t('Two') }]} />
       <div className="small dim" style={{ margin: '8px 0 18px' }}>
-        {one ? t('One bell, in the hand of the side you work.') : t('One bell in each hand, while one side works.')}
+        {perSide ? (one ? t('One bell, in the hand of the side you work.') : t('One bell in each hand, while one side works.'))
+          : one ? t('One bell, so the weight is all of it.') : t('One bell in each hand.')}
       </div>
     </>}
   </>
@@ -1936,8 +1938,8 @@ function ExConfig({ ex, existing, onSave, onDelete, onReplace, close, routine, i
     // What a dumbbell weight means in this slot (lib/dumbbells.js): written only when the slot
     // picked its own, so every other config stays the shape it was.
     const dbLoad = isBellEx(ex) && !bw ? dbLoadOf(c.dbLoad) : null
-    // And how many bells a per-side lift holds, when the slot said (lib/dumbbells.js bellsIn).
-    const bells = isBellEx(ex) && !bw && perSide ? dbBellsOf(c.bells) : null
+    // And how many bells it holds, when the slot said (lib/dumbbells.js bellsIn).
+    const bells = isBellEx(ex) && !bw ? dbBellsOf(c.bells) : null
     const withMeant = { ...(dbLoad ? { dbLoad } : {}), ...(bells ? { bells } : {}) }
     // "Last set to failure": written only when on, so a plan that never asked keeps its shape.
     const withFailure = c.lastToFailure === true ? { lastToFailure: true } : {}
@@ -2266,7 +2268,7 @@ function ExConfig({ ex, existing, onSave, onDelete, onReplace, close, routine, i
       <h4 className="sec">{t('Weight means')}</h4>
       <DbLoadPicker ex={ex} cfg={c} value={dbLoadFor(st, { ...c, id: ex.id })} perSide={perSide && mode === 'reps'}
         onChange={v => setC(x => ({ ...x, dbLoad: v === dbLoadFor(st, ex.id) ? undefined : v }))}
-        onBells={b => setC(x => ({ ...x, bells: b === bellsFor(st, { id: ex.id, side: true }) ? undefined : b }))} />
+        onBells={b => setC(x => ({ ...x, bells: b === bellsFor(st, { id: ex.id, side: perSide && mode === 'reps' }) ? undefined : b }))} />
     </>}
     {/* How the weight is plate-loaded and what the bar weighs — per exercise, not per plan, so
         it sits apart from the config fields above and writes straight to S.barWeights/S.loadKind. */}

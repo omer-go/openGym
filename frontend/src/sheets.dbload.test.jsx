@@ -119,9 +119,22 @@ describe('weight means', () => {
     expect(onSave.mock.calls[1][0].bells).toBe(1)
   })
 
-  it('does not ask about bells for a lift done with both sides together', () => {
-    exConfigSheet(BENCH, { sets: 3, reps: 10, weight: 20, mode: 'reps' }, vi.fn())
+  it('asks how many bells for a lift done with both sides together too', () => {
+    const onSave = vi.fn()
+    exConfigSheet(BENCH, { sets: 3, reps: 10, weight: 20, mode: 'reps' }, onSave)
     const host = render(useUI.getState().sheets.at(-1))
-    expect(host.textContent).not.toContain('Per side, you hold')
+    expect(host.textContent).toContain('You hold')
+    expect(segButton(host, 'Two').classList.contains('on')).toBe(true)
+    act(() => segButton(host, 'One').click())
+    expect(host.textContent).toContain('One bell, so the weight is all of it.')
+    act(() => button(host, 'Save').click())
+    expect(onSave.mock.calls[0][0].bells).toBe(1)
+  })
+
+  it('sets the exercise default bells on its detail sheet', () => {
+    exerciseDetailSheet(BENCH)
+    const host = render(useUI.getState().sheets.at(-1))
+    act(() => segButton(host, 'One').click())
+    expect(S().dbLoad[BENCH.id]).toMatchObject({ bells: 1 })
   })
 })

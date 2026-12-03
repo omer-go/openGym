@@ -314,3 +314,18 @@ describe('an exercise that never chose', () => {
     expect(dbLoadFor(S, BENCH)).toBe('total')
   })
 })
+
+describe('one bell in both hands', () => {
+  it('knows a goblet squat, a pullover and a Russian twist hold one, and can be told any', () => {
+    expect(bellsIn({ id: '7547' })).toBe(1)      // dumbbell goblet sumo squat
+    expect(bellsIn({ id: '0375' })).toBe(1)      // dumbbell pullover
+    expect(bellsIn({ id: '3449' })).toBe(1)      // dumbbell russian twist
+    expect(bellsIn({ id: '5121' })).toBe(2)      // dumbbell sumo squat: says nothing, so two
+    expect(bellsIn({ id: '5121', bells: 1 })).toBe(1)
+    const S = state([], { dbLoad: withDbBells({}, '5121', 1) })
+    expect(bellsFor(S, { id: '5121' })).toBe(1)
+    const e = entry('5121', [set(70, 10)], { dbLoad: 'each', bells: 1 })
+    expect(workoutVolume({ entries: [e] })).toBe(700)
+    expect(setLabel('5121', set(70, 10), e.target)).not.toContain('each')
+  })
+})

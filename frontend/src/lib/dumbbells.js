@@ -68,7 +68,7 @@ export function withDbLoad(map, exId, mode, now = Date.now()) {
   const old = isMap(m[exId]) ? m[exId] : {}
   return { ...m, [exId]: { ...old, mode: mode === 'each' || mode === 'total' ? mode : 'as', _ts: now } }
 }
-/** S.dbLoad with the exercise's default number of bells, done one side at a time, set to `bells`. */
+/** S.dbLoad with the exercise's default number of bells set to `bells` (1 or 2; anything else clears it). */
 export function withDbBells(map, exId, bells, now = Date.now()) {
   const m = isMap(map) ? map : {}
   const old = isMap(m[exId]) ? m[exId] : {}
@@ -80,6 +80,8 @@ export function withDbBells(map, exId, bells, now = Date.now()) {
 // One arm at a time means one bell, whatever the setting says. "Alternating" curls still hold
 // two, so only the words that say a single arm or hand count.
 const ONE_ARM = /\b(one|single)[- ]?(arm|hand|handed)\b/i
+// Lifts held as one bell in both hands: a goblet squat, a pullover, a Russian twist.
+const ONE_BELL = /\b(goblet|pullover|russian twist)\b/i
 // Done one side at a time, a leg holds no bell: a single-leg deadlift or a lunge has one in each
 // hand. An arm holds the one.
 const LEG_PARTS = new Set(['upper legs', 'lower legs'])
@@ -89,12 +91,19 @@ export function dbBellsOf(value) {
   const b = Number(isMap(value) ? value.bells : value)
   return b === 1 || b === 2 ? b : null
 }
-/** How many bells a per-side exercise holds when nothing says: two for a leg, one for an arm. */
-export const defaultBells = cfg =>
-  (ONE_ARM.test(exOf(cfg?.id)?.n || '') ? 1 : !cfg?.side ? 2 : LEG_PARTS.has(exOf(cfg?.id)?.bp) ? 2 : 1)
+/**
+ * How many bells an exercise holds when nothing says: one for a one-arm lift or one held in both
+ * hands (a goblet squat), one for an arm done per side and two for a leg, else two.
+ */
+export function defaultBells(cfg) {
+  const n = exOf(cfg?.id)?.n || ''
+  if (ONE_ARM.test(n) || ONE_BELL.test(n)) return 1
+  if (!cfg?.side) return 2
+  return LEG_PARTS.has(exOf(cfg?.id)?.bp) ? 2 : 1
+}
 /**
  * How many bells are lifted at once: what the config (an entry's target, a routine's slot) says
- * (cfg.bells), else one for a one-arm exercise and an arm done per side, else two.
+ * (cfg.bells), else defaultBells.
  */
 export const bellsIn = cfg => dbBellsOf(cfg?.bells) || defaultBells(cfg)
 /** Whether this exercise uses a single bell (bellsIn). */
