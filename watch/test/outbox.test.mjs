@@ -569,6 +569,21 @@ test('looks at another exercise without changing the phone, and logs a set of it
   assert.equal(r.box.st.s, 'ws|1|row|1|3')
 })
 
+test('skips a warm-up of the exercise looked at, and stays on that exercise', () => {
+  const r = rig(); r.box.onMessage(LISTED); r.time += 1000
+  r.box.look(1)
+  r.box.onMessage({ t: 'pv', ex: 'ws|1|row', a: 1, s: 'ws|1|row|0|3', x: 'Row', n: [1, 1], p: [2, 3], w: 20, ws: 2.5, r: 10, rs: 1, ek: 'none', e: null, u: 'kg', wu: 1 })
+  r.time += 1000
+  assert.equal(r.box.skipWarm(), true)
+  const id = r.sent.at(-1).id
+  r.box.onMessage({ ...LISTED, ack: id })        // the phone's current one is still the first
+  assert.ok(r.box.lk)
+  assert.equal(r.box.looking(), true)            // the skipped set is gone: waiting for the next
+  assert.deepEqual(r.sent.at(-1), { t: 'pk', k: 'K', x: 'ws|1|row' })
+  r.box.onMessage({ t: 'pv', ex: 'ws|1|row', a: 1, s: 'ws|1|row|0|2', x: 'Row', n: [1, 2], p: [2, 3], w: 50, ws: 2.5, r: 10, rs: 1, ek: 'rir', e: null, u: 'kg' })
+  assert.equal(r.box.st.s, 'ws|1|row|0|2')
+})
+
 test('looking back at the current exercise stops looking', () => {
   const r = rig(); r.box.onMessage(LISTED); r.time += 1000
   r.box.look(1)

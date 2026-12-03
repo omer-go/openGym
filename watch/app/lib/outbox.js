@@ -281,6 +281,8 @@ export function createOutbox(io, saved) {
       box.note = { t: 'saved', p: p }
       tries = 0
       io.save('')
+      // The set skipped while looking is gone: wait for the next one of that exercise.
+      if (kindOf(p) === 'skip' && box.lk) box.lk.pv = null
       if (kindOf(p) === 'fin') box.sum = { n: p.n || 0 }
       // The next set without a rest: the other side, or the next exercise of a combo. Buzzed
       // twice, as it comes at once.
@@ -349,7 +351,8 @@ export function createOutbox(io, saved) {
   // Kept in the file first, then sent until the phone answers.
   function queue(p) {
     p.id = io.id()
-    if (box.lk && (p.t === 'log' || p.t === 'skip')) box.lk.logged = true
+    // A set logged makes its exercise the current one; a skipped one leaves the next of it to show.
+    if (box.lk && p.t === 'log') box.lk.logged = true
     if (!io.save(JSON.stringify(p))) { box.note = { t: 'full' }; return false }
     box.pending = p
     box.note = null
