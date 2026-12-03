@@ -168,20 +168,51 @@ public class WatchLinkPlugin extends Plugin {
                 call.reject("too long");
                 return;
             }
-            // Gadgetbridge answers to the app that made replyTo, so it goes along every time: it
-            // forgets us when it restarts.
-            PendingIntent replyTo = PendingIntent.getBroadcast(
-                    c, 0, new Intent(c, WatchLinkReceiver.class), PendingIntent.FLAG_IMMUTABLE);
-            c.sendBroadcast(new Intent(WatchLink.ACTION_SEND).setPackage(WatchLink.GADGETBRIDGE)
-                    .putExtra("device", device).putExtra("appId", WatchLink.APP_ID)
-                    .putExtra("payload", Base64.encodeToString(body, Base64.NO_WRAP))
-                    .putExtra("replyTo", replyTo));
+            broadcast(c, device, body);
             call.resolve();
         } catch (JSONException e) {
             call.reject("not json");
         } finally {
             releaseAll();
         }
+    }
+
+    /**
+     * A piece of an exercise picture, as bytes: "D", where it goes in the file (4 bytes, little
+     * endian) and the bytes. No secret: the watch only stores it, under a name the state gave.
+     */
+    @PluginMethod
+    public void sendBytes(PluginCall call) {
+        Context c = getContext();
+        String device = device(c);
+        try {
+            byte[] body = Base64.decode(call.getString("b64", ""), Base64.DEFAULT);
+            if (!enabled(c) || device == null) {
+                call.reject("off");
+                return;
+            }
+            if (body.length < 6 || body[0] != 'D' || body.length > WatchLink.MAX_BYTES) {
+                call.reject("not a piece");
+                return;
+            }
+            broadcast(c, device, body);
+            call.resolve();
+        } catch (IllegalArgumentException e) {
+            call.reject("not base64");
+        } finally {
+            releaseAll();
+        }
+    }
+
+    private static void broadcast(Context c, String device, byte[] body) {
+        // Gadgetbridge answers to the app that made replyTo, so it goes along every time: it
+        // forgets us when it restarts.
+        PendingIntent replyTo = PendingIntent.getBroadcast(
+                c, 0, new Intent(c, WatchLinkReceiver.class), PendingIntent.FLAG_IMMUTABLE);
+        c.sendBroadcast(new Intent(WatchLink.ACTION_SEND).setPackage(WatchLink.GADGETBRIDGE)
+                .putExtra("device", device).putExtra("appId", WatchLink.APP_ID)
+                .putExtra("payload", Base64.encodeToString(body, Base64.NO_WRAP))
+                .putExtra("replyTo", replyTo));
     }
 
     /**

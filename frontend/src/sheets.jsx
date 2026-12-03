@@ -4051,6 +4051,9 @@ export function finishWorkoutSheet({ onDiscard } = {}) {
     ],
   })
 }
+// The watch's Finish and Start (lib/watch-bridge.js): the phone's own, without the questions the
+// watch already asked. Start skips the weigh-in, as the weigh-in setting off does.
+export const watchMoves = { finish: () => doFinishWorkout(), start: ids => beginWorkout(ids, null) }
 function doFinishWorkout() {
   const st = S()
   const A = st.active

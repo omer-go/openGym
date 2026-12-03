@@ -404,8 +404,9 @@ test('a kept undo survives the app being closed and is sent again unchanged', ()
   assert.ok(r2.sent.some(m => m.t === 'undo' && m.id === 'id1' && m.s === F.s && !('w' in m)))
 })
 
-test('skip is only for a warm-up the watch can log', () => {
+test('skip is for a set the watch can log', () => {
   const r = ready()
+  r.box.onMessage({ ...ST, s: 'ws|0|bench|0|4', no: 1 }); r.time += 1000
   assert.equal(r.box.skipWarm(), false)
   r.box.onMessage({ ...ST, wu: 1 }); r.time += 1000
   assert.equal(r.box.skipWarm(), true)
@@ -519,4 +520,72 @@ test('a --dev report waits for the key, then goes out once, without asking for a
   ])
   r.wait(60000)
   assert.equal(r.sent.filter(m => m.t === 'dbg').length, 2)
+})
+
+const LS = [['Bench', 1, 4, 'chest', 0, 1, 'p1m.png', 'bench'], ['Row', 0, 3, 'back', 1, 1, '', 'row'], ['Curl', 3, 3, '', 2, 0, '', 'curl']]
+const LISTED = { ...ST, ss: 'ws', ls: LS }
+
+test('goes to an exercise and adds a set to one, through the phone', () => {
+  const r = rig(); r.box.onMessage(LISTED); r.time += 1000
+  assert.equal(r.box.go(1), true)
+  assert.deepEqual(r.sent.at(-1), { t: 'go', k: 'K', id: 'id1', x: 'ws|1|row' })
+  assert.equal(statusOf(r.box)[0], 'Going to Row…')
+  assert.equal(r.box.add(2), false)             // one at a time
+  r.box.onMessage({ ...LISTED, s: 'ws|1|row|0|3', p: [2, 3], ack: 'id1' })
+  assert.equal(r.box.add(2), true)
+  assert.deepEqual(r.sent.at(-1), { t: 'add', k: 'K', id: 'id2', x: 'ws|2|curl' })
+  r.box.onMessage({ ...LISTED, ack: 'id2' })
+  assert.equal(statusOf(r.box)[0], 'Set added')
+  assert.equal(r.box.go(9), false)
+})
+
+test('finishes the workout, and says how many sets it saved', () => {
+  const r = rig(); r.box.onMessage(LISTED); r.time += 1000
+  assert.equal(r.box.finish(), true)
+  assert.deepEqual(r.sent.at(-1), { t: 'fin', k: 'K', id: 'id1', x: 'ws' })
+  r.box.onMessage({ t: 'st', a: 0, k: 'K', ack: 'id1' })
+  assert.deepEqual(r.box.sum, { n: 4 })
+})
+
+test('starts the workout of the day', () => {
+  const r = rig(); r.box.onMessage({ t: 'st', a: 0, k: 'K', td: { x: 'Push', n: 5, r: 'r1,r2' } })
+  assert.equal(r.box.start(), true)
+  assert.deepEqual(r.sent.at(-1), { t: 'start', k: 'K', id: 'id1', r: 'r1,r2' })
+  r.box.onMessage({ ...LISTED, ack: 'id1' })
+  assert.equal(r.box.pending, null)
+  assert.equal(r.box.start(), false)            // one is running now
+})
+
+test('skips any set, and fixes an older one', () => {
+  const r = rig(); r.box.onMessage({ ...LISTED, f: { ...ST, s: 'ws|0|bench|0|4', w: 80, r: 8, e: 2 } }); r.time += 1000
+  assert.equal(r.box.skipWarm(), true)
+  assert.deepEqual(r.sent.at(-1), { t: 'skip', k: 'K', id: 'id1', s: ST.s })
+  r.box.onMessage({ ...LISTED, ack: 'id1', f: { ...ST, s: 'ws|0|bench|0|4', w: 80, r: 8, e: 2 } })
+  assert.equal(statusOf(r.box)[0], 'Set skipped')
+  r.box.askOlder()
+  assert.deepEqual(r.sent.at(-1), { t: 'old', k: 'K' })
+  const old = { ...ST, s: 'ws|1|row|0|3', x: 'Row', w: 50, r: 10, e: 1 }
+  r.box.onMessage({ t: 'ol', o: [old] })
+  assert.deepEqual(r.box.older, [old])
+  assert.equal(r.box.openFix(old), true)
+  r.box.fixStep('r', -1)
+  assert.equal(r.box.sendFix(), true)
+  assert.deepEqual(r.sent.at(-1), { t: 'fix', k: 'K', id: 'id2', s: 'ws|1|row|0|3', w: 50, r: 9, e: 1, ek: 'rir' })
+})
+
+test('buzzes twice for a set that comes at once: the other side, the next of a combo', () => {
+  const side = { ...ST, s: 'ws|0|db|0|3|L', sd: 'L' }
+  const r = rig(); r.box.onMessage(side); r.time += 1000
+  r.box.log(2)
+  r.box.onMessage({ ...side, s: 'ws|0|db|0|3|R', sd: 'R', ack: 'id1' })
+  assert.deepEqual(r.buzzes, ['next'])
+  const combo = { ...ST, cb: [1, 2] }
+  const c = rig(); c.box.onMessage(combo); c.time += 1000
+  c.box.log(2)
+  c.box.onMessage({ ...combo, s: 'ws|1|fly|0|3', cb: [2, 2], ack: 'id1' })
+  assert.deepEqual(c.buzzes, ['next'])
+  const rest = rig(); rest.box.onMessage(combo); rest.time += 1000
+  rest.box.log(2)
+  rest.box.onMessage({ ...combo, s: 'ws|0|bench|2|4', ack: 'id1', rt: { id: 'r1', l: 60000, T: 90000 } })
+  assert.deepEqual(rest.buzzes, [])
 })

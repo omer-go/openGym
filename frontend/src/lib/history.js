@@ -1201,6 +1201,30 @@ export function removeRowAt(rows, i) {
 /** "Remove set": the last set, which for a timed per-side exercise is its last L/R pair. */
 export const removeLastSet = rows => rows.length ? removeRowAt(rows, rows.length - 1) : rows.slice()
 
+/** "Add set": the rows with one more set at the end, like the last one, or the plan's when there is
+ *  none. A timed per-side exercise adds one more hold on each side (buildSets plans them in pairs);
+ *  a unilateral one keeps adding per-side rows (issue #60), seeded from the last one's own side. */
+export function rowsWithExtraSet(e) {
+  const rows = (e.sets || []).slice()
+  const l = rows[rows.length - 1]
+  const cfg = { ...(e.target || {}), id: e.id }
+  const m = modeOf(cfg)
+  if (m === 'cardio') rows.push({ min: l ? l.min : (cfg.min || 20), speed: l ? l.speed : (cfg.speed || 5), ...inclineFrom(l), done: false })
+  else if (m === 'time') {
+    const sec = l ? l.sec : (cfg.sec || 45)
+    const w = l ? (l.w || 0) : (cfg.weight || 0)
+    if (isPerSide(cfg)) rows.push({ sec, w, done: false, side: 'L' }, { sec, w, done: false, side: 'R' })
+    else rows.push({ sec, w, done: false })
+  } else {
+    // An extra set past a pyramid copies the last one's target, Max included.
+    const row = { w: l ? l.w : 0, r: l ? l.r : cfg.reps, done: false, ...(l && l.max ? { max: true } : {}) }
+    rows.push(isPerSide(cfg)
+      ? (l && isSideSet(l) ? makeSideSet({ w: l.sides.L.w, r: (l.sides.L.r || 0) * 2 }) : makeSideSet(row))
+      : row)
+  }
+  return rows
+}
+
 /** Completed non-warm-up sets across a workout's entries, counted the way setsDone counts them —
  *  each side of a unilateral row on its own — so "22 sets · 19 work" never reads as three
  *  warm-ups on a workout that had none. */

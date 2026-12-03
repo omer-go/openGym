@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const t = vi.hoisted(() => ({ nudges: [], sub: null, S: null, flush: true, sent: [], hear: null, failSend: false, timer: null, added: [], skipped: 0, resumed: 0, ui: null, gate: null, work: null, rests: [] }))
+const t = vi.hoisted(() => ({ bytes: [], moved: [], nudges: [], sub: null, S: null, flush: true, sent: [], hear: null, failSend: false, timer: null, added: [], skipped: 0, resumed: 0, ui: null, gate: null, work: null, rests: [] }))
 vi.mock('./mobile.js', () => ({ MOBILE: true, isAndroid: async () => true, onAppActive: () => {} }))
 vi.mock('@capacitor/core', () => ({
   registerPlugin: () => ({
     config: async () => ({ enabled: true }),
     nudge: async n => { t.nudges.push(n) },
     send: async ({ json }) => { await t.gate; if (t.failSend) throw new Error('no link'); t.sent.push(JSON.parse(json)) },
+    sendBytes: async ({ b64 }) => { t.bytes.push(b64) },
     addListener: async (_, fn) => { t.hear = fn; return { remove() {} } }
   })
 }))
@@ -40,7 +41,10 @@ const log = (x = {}) => ({ t: 'log', id: 'a-1', s: 's1|0|c_a|0|2', w: 62.5, r: 7
 let stop
 const boot = async () => {
   vi.resetModules()
-  stop = (await import('./watch-bridge.js')).startWatchLink()
+  stop = (await import('./watch-bridge.js')).startWatchLink({
+    finish() { t.moved.push('finish'); t.S = { ...t.S, active: null } },
+    start(ids) { t.moved.push(ids); t.S = { ...t.S, active: { id: 's2', start: 2, cur: 0, entries: [{ id: 'c_a', target: { mode: 'reps', reps: 5 }, sets: [{ w: 0, r: 5, done: false }] }] } } }
+  })
   await vi.waitFor(() => expect(t.hear).toBeTruthy())
   await settle()
   t.sent = []
@@ -50,7 +54,7 @@ describe('watch bridge', () => {
   beforeEach(async () => {
     const kept = {}
     vi.stubGlobal('localStorage', { getItem: k => kept[k] ?? null, setItem: (k, v) => { kept[k] = String(v) } })
-    Object.assign(t, { nudges: [], work: null, rests: [], timer: null, added: [], skipped: 0, resumed: 0, flush: true, failSend: false, hear: null })
+    Object.assign(t, { bytes: [], moved: [], nudges: [], work: null, rests: [], timer: null, added: [], skipped: 0, resumed: 0, flush: true, failSend: false, hear: null })
     const set = () => ({ w: 60, r: 8, done: false })
     t.S = { unit: 'kg', effort: 'rir', restSec: 90, workouts: [], active: { id: 's1', start: 1, cur: 0, entries: [
       { id: 'c_a', target: { mode: 'reps', sets: 2, reps: 8, weight: 60, inc: 2.5 }, sets: [set(), set()] }
@@ -101,6 +105,48 @@ describe('watch bridge', () => {
   it('answers a hello with what to show', async () => {
     await tell({ t: 'hi' })
     expect(t.sent).toMatchObject([{ t: 'st', a: 1, w: 60, r: 8 }])
+  })
+
+  describe('moving about the workout', () => {
+    const two = () => { t.S.active.entries.push({ id: 'c_b', target: { mode: 'reps', reps: 5 }, sets: [{ w: 20, r: 5, done: false }] }) }
+    it('goes to another exercise, once', async () => {
+      two()
+      await tell({ t: 'go', id: 'g-1', x: 's1|1|c_b' })
+      await tell({ t: 'go', id: 'g-1', x: 's1|1|c_b' })
+      expect(t.S.active.cur).toBe(1)
+      expect(answers()).toMatchObject([{ ack: 'g-1', p: [2, 2] }, { ack: 'g-1' }])
+    })
+    it('adds a set and goes there', async () => {
+      two()
+      await tell({ t: 'add', id: 'd-1', x: 's1|1|c_b' })
+      expect(t.S.active.entries[1].sets).toHaveLength(2)
+      expect(answers()).toMatchObject([{ ack: 'd-1', p: [2, 2], n: [1, 2] }])
+      await tell({ t: 'add', id: 'd-2', x: 's1|1|c_x' })
+      expect(answers().at(-1)).toMatchObject({ rej: ['d-2', 'stale'] })
+    })
+    it('finishes the workout through the Finish of the phone', async () => {
+      await tell({ t: 'fin', id: 'f-9', x: 's1' })
+      expect(t.moved).toEqual(['finish'])
+      expect(answers()).toMatchObject([{ ack: 'f-9', a: 0 }])
+    })
+    it('starts the workout of the day', async () => {
+      t.S = { ...t.S, active: null, routines: [{ id: 'r1', name: 'Push', ex: [{ id: '1' }] }], week: { [new Date().getDay()]: ['r1'] }, dayPlan: {}, queue: { ids: [] } }
+      await tell({ t: 'hi' })
+      expect(t.sent.at(-1)).toMatchObject({ a: 0, td: { x: 'Push', n: 1, r: 'r1' } })
+      await tell({ t: 'start', id: 's-1', r: 'r1' })
+      expect(t.moved).toEqual([['r1']])
+      expect(answers()).toMatchObject([{ ack: 's-1', a: 1 }])
+    })
+    it('sends the older sets when asked', async () => {
+      await tell(log())
+      await tell({ t: 'old' })
+      expect(t.sent.at(-1)).toMatchObject({ t: 'ol', o: [{ s: 's1|0|c_a|0|2', w: 62.5, r: 7, e: 2 }] })
+    })
+    it('says there is no picture of an exercise it does not have', async () => {
+      await tell({ t: 'pic', n: 'p1029m.png' })
+      expect(t.sent.at(-1)).toEqual({ t: 'pi', n: 'p1029m.png', z: 0 })
+      expect(t.bytes).toEqual([])
+    })
   })
 
   describe('fix, undo and skip', () => {

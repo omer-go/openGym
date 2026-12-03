@@ -11,6 +11,7 @@
 //   node watch/tools/sim.mjs press <name>    a button, by the names of watch.py act
 //   node watch/tools/sim.mjs got [n]         the last n messages from the watch (default 5)
 //   node watch/tools/sim.mjs shot <out.png>  the watch's screen
+//   node watch/tools/sim.mjs pic <name> <png> a picture the watch asked for, as the phone sends it
 //
 // The simulator must be running with a watch started (its Emulator button) and signed in to a Zepp
 // account. Messages the phone sends are in README.md ("Messages"); `phone.mjs sent` prints real ones.
@@ -108,6 +109,21 @@ switch (cmd) {
     // A --dev build takes "A" and a name as a press (page/index.js).
     await phone(`fakePhone.send(${JSON.stringify('A' + args[0])}), true`)
     break
+  case 'pic': {
+    if (!args[1]) die('pic takes the name the watch asked for and a PNG file')
+    const bytes = readFileSync(args[1])
+    await phone(`fakePhone.send(${JSON.stringify(JSON.stringify({ t: 'pi', n: args[0], z: bytes.length }))}), true`)
+    // As the phone does (frontend/src/lib/watch-pics.js): "D", where it goes, up to 3000 bytes.
+    for (let at = 0; at < bytes.length; at += 3000) {
+      const part = bytes.subarray(at, at + 3000)
+      const p = Buffer.alloc(5 + part.length)
+      p[0] = 68
+      p.writeUInt32LE(at, 1)
+      part.copy(p, 5)
+      await phone(`fakePhone.sendBytes(${JSON.stringify(p.toString('base64'))}), true`)
+    }
+    break
+  }
   case 'got': {
     const n = Number(args[0]) || 5
     const got = await phone(`fakePhone.got.slice(-${n})`)
@@ -137,5 +153,5 @@ switch (cmd) {
     break
   }
   default:
-    die('usage: sim.mjs push|send|press|got|shot (see the top of the file)')
+    die('usage: sim.mjs push|send|press|got|shot|pic (see the top of the file)')
 }

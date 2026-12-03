@@ -4,13 +4,18 @@ import { writeFileSync, readFileSync, rmSync } from '@zos/fs'
 import * as display from '@zos/display'
 import { Vibrator, VIBRATOR_SCENE_SHORT_STRONG, VIBRATOR_SCENE_DURATION_LONG } from '@zos/sensor'
 import { createTimer, stopTimer } from '@zos/timer'
-import { SIDE, clock, createOutbox, ratings, secs, statusOf } from '../lib/outbox'
+import { onGesture, offGesture, GESTURE_UP, GESTURE_DOWN, GESTURE_LEFT, GESTURE_RIGHT } from '@zos/interaction'
+import * as page from '@zos/page'
+import { SIDE, clock, createOutbox, kindOf, ratings, secs, statusOf } from '../lib/outbox'
+import { createPics } from '../lib/pics'
 import { TYPE_OPEN, TYPE_CLOSE, TYPE_MESSAGE, PHONE_PORT, openFrame, closeFrame, messageFrame, readFrame, utf8Decode, utf8Encode } from '../lib/wire'
 import { DEV } from '../lib/dev'
 
 const FILE = 'pending.json'
+const PICS = 'pics.json'
 
 let box = null
+let pics = null
 let sidePort = 0
 let openedAt = 0
 let timer = null
@@ -24,8 +29,8 @@ function sendOpen() {
   transmit(openFrame())
 }
 
-function readFile() {
-  try { return utf8Decode(new Uint8Array(readFileSync({ path: FILE }))) || '' } catch (e) { return '' }
+function readFile(path) {
+  try { return utf8Decode(new Uint8Array(readFileSync({ path: path || FILE }))) || '' } catch (e) { return '' }
 }
 
 function saveFile(text) {
@@ -47,10 +52,14 @@ function onData(index, data, size) {
   } else if (f.type === TYPE_CLOSE) {
     sidePort = 0
   } else if (f.type === TYPE_MESSAGE) {
+    // A piece of a picture: "D" and bytes, no JSON.
+    if (f.body[0] === 68) { if (pics.onPiece(f.body)) draw(); return }
     if (DEV && f.body[0] === 65) press(utf8Decode(f.body.slice(1)))
     let msg = null
     try { msg = JSON.parse(utf8Decode(f.body)) } catch (e) { return }
+    if (msg && msg.t === 'pi') { pics.onStart(msg); return }
     box.onMessage(msg)
+    wantPics()
     draw()
   }
 }
@@ -60,12 +69,17 @@ let vibrator = null
 // --dev builds tell the phone what they do; it shows in the phone's logcat.
 const report = ev => { if (DEV && box) box.dbg(ev) }
 
+// 'end' long, 'next' twice (a set that comes at once), 'nudge' and 'tick' once.
 function buzz(kind) {
   report({ buzz: kind })
-  try {
-    if (!vibrator) vibrator = new Vibrator()
-    vibrator.start({ mode: kind === 'end' ? VIBRATOR_SCENE_DURATION_LONG : VIBRATOR_SCENE_SHORT_STRONG })
-  } catch (e) { /* the screen still says it */ }
+  const once = () => {
+    try {
+      if (!vibrator) vibrator = new Vibrator()
+      vibrator.start({ mode: kind === 'end' ? VIBRATOR_SCENE_DURATION_LONG : VIBRATOR_SCENE_SHORT_STRONG })
+    } catch (e) { /* the screen still says it */ }
+  }
+  once()
+  if (kind === 'next') { const t = createTimer(350, 0, () => { stopTimer(t); once() }) }
 }
 
 // The page only runs while the screen is on, so a rest keeps it on until it is over.
@@ -108,11 +122,21 @@ let widgets = []
 let live = {}       // the texts that change without a redraw
 let actions = {}
 let drawn = null
-let view = 'main'   // or 'adj' (weight and reps), 'menu', 'fix' (the last set)
-let viewFor = null  // the set a sub-screen was opened for
+// 'main' (the set, or the rest, or Finish? when all are done), 'adj' (weight and reps), 'menu',
+// 'fix' (a set done), 'list' (the exercises), 'older' (sets done), 'exd' (an exercise with no
+// sets left), 'pic' (an exercise's picture), 'fin' (Finish?).
+let view = 'main'
+let viewFor = null  // what a sub-screen was opened for: the set, or the workout
+let exdI = 0        // the exercise 'exd' shows, in the list
+let picI = 0        // the exercise 'pic' shows, in the list
+let picFrom = 'main'
 let ring = null
 
+// --dev presses for the swipes: left, right, up, down.
+const SWIPES = { swl: () => GESTURE_LEFT, swr: () => GESTURE_RIGHT, swu: () => GESTURE_UP, swd: () => GESTURE_DOWN }
+
 function press(name) {
+  if (SWIPES[name]) { gesture(SWIPES[name]()); return }
   report({ press: name, found: !!actions[name] })
   if (actions[name]) { actions[name](); draw() }
 }
@@ -161,7 +185,7 @@ const rk = (v, ek) => v == null ? '' : ' @' + (ek === 'rir' ? (v === 0.5 ? '½' 
 // A timed hold is in seconds: 0:45, with any weight before it.
 const load = (st, w, r) => st.tm ? (w ? num(w) + ' · ' : '') + secs(r) : (w || !st.bw ? num(w) + ' × ' : '') + r + (!w && st.bw ? ' reps' : '')
 const rv = (st, r) => st.tm ? secs(r) : String(r)
-const pos = st => (st.wu ? 'Warm-up ' : 'Set ') + st.n[0] + '/' + st.n[1]
+const pos = st => st.wu ? 'Warm-up ' + st.n[0] + '/' + st.n[1] : st.cb ? 'Combo ' + st.cb[0] + '/' + st.cb[1] : 'Set ' + st.n[0] + '/' + st.n[1]
 const weightOnly = st => st.bw && !box.w
 const repsUnit = st => st.sd ? '' : st.tm ? (st.side ? 'hold, each side' : 'hold') : st.side ? 'reps, both sides' : weightOnly(st) ? 'reps, bodyweight' : 'reps'
 const rUnit = (x, short) => x.tm ? (x.sd ? 'hold ' + SIDE[x.sd] : 'hold') : x.sd ? 'reps ' + SIDE[x.sd] : x.side ? (short ? 'both sides' : 'reps, both sides') : 'reps'
@@ -180,14 +204,17 @@ function nameBlock(st, y, size) {
 }
 
 // What was just saved: the set with "· fix" while it can still be fixed, or what was done.
+const VALUES = ['log', 'fix']
 function savedText(st, line) {
   const p = box.note.p
-  if (p.t === 'undo' || p.t === 'skip') return line
-  return '✓ ' + load(p.tm ? p : st.tm ? {} : st, p.w, p.r) + rk(p.e, p.ek) + (p.sd ? ' ' + SIDE[p.sd] : '') + (fixesSaved() ? ' · fix' : '')
+  if (VALUES.indexOf(kindOf(p)) < 0) return line
+  // In a combo, or for an older set, the set saved is of another exercise: say which.
+  const other = p.x && p.x !== st.x ? (p.x.length > 12 ? p.x.slice(0, 11) + '…' : p.x) + ' ' : ''
+  return '✓ ' + other + load(p.tm ? p : st.tm ? {} : st, p.w, p.r) + rk(p.e, p.ek) + (p.sd ? ' ' + SIDE[p.sd] : '') + (fixesSaved() ? ' · fix' : '')
 }
 const fixesSaved = () => {
   const n = box.note
-  return !!(n && n.t === 'saved' && (n.p.t || 'log') !== 'undo' && n.p.t !== 'skip' && box.canFix() && box.st.f.s === n.p.s)
+  return !!(n && n.t === 'saved' && VALUES.indexOf(kindOf(n.p)) >= 0 && box.canFix() && box.st.f.s === n.p.s)
 }
 function openFix() {
   if (!box.openFix()) return
@@ -199,7 +226,8 @@ function openFix() {
 function lineOf(st, kind, line) {
   if (kind && kind !== 'ok') return line
   const n = box.note
-  if (n && n.t === 'saved' && box.since() === null) return savedText(st, line)
+  // A move needs no word once it is done: the screen shows where it went.
+  if (n && n.t === 'saved' && box.since() === null && ['go', 'start', 'fin'].indexOf(kindOf(n.p)) < 0) return savedText(st, line)
   if (st.wu) return ''
   const l = st.l
   return l ? 'Last ' + load(st, l[0], l[1]) + rk(l[2], st.ek) : 'First time'
@@ -209,7 +237,8 @@ function header(st) {
   const y = 14
   if (box.quiet) rect({ x: 36, y: y + 15, w: 14, h: 14, radius: 7 }, ORANGE)
   text('', { x: 54, y: y, w: 70, h: 44, color: GRAY, align_h: align.LEFT }, st.p[0] + '/' + st.p[1], 'menu')
-  text('', { x: 122, y: y, w: 140, h: 44, color: st.wu ? ORANGE : W, align_h: align.LEFT }, pos(st), 'menu')
+  // "Warm-up 1/2" and "Combo 1/2" are wider than "Set 1/3": smaller, to leave room for the time over.
+  text('', { x: 122, y: y, w: 140, h: 44, text_size: st.wu || st.cb ? 20 : 24, color: st.wu ? ORANGE : W, align_h: align.LEFT }, pos(st), 'menu')
   text('ot', { x: 226, y: y, w: 74, h: 44, color: ORANGE, align_h: align.RIGHT }, overText(), 'menu')
   button('menu', { x: 302, y: y + 2, w: 40, h: 40, text: '', normal_color: 0x000000, press_color: DARK, radius: 12 }, () => { view = 'menu' })
   for (let i = 0; i < 3; i++) tappable(rect({ x: 311, y: y + 12 + i * 8, w: 22, h: 3, radius: 1 }, GRAY), 'menu')
@@ -365,9 +394,38 @@ function nextCard(st) {
 
 const nextText = st => st.no ? 'Log it on the phone' : (st.sd ? (st.sd === 'L' ? 'Left ' : 'Right ') : st.side ? 'Both sides ' : '') + load(st, box.w, box.r) + ' · change'
 
+// − and +: a tap steps once; held, it steps again after 450 ms and then every 160 ms.
+let repeat = null
+const stopRepeat = () => { if (repeat) { stopTimer(repeat); repeat = null } }
+function repeatButton(name, o, run) {
+  actions[name] = run
+  const bg = rect({ x: o.x, y: o.y, w: o.w, h: o.h, radius: o.radius || 24 }, DARK)
+  const label = add(widget.TEXT, { x: o.x, y: o.y, w: o.w, h: o.h, text: o.text, text_size: o.text_size, color: W, align_h: align.CENTER_H, align_v: align.CENTER_V })
+  let held = false
+  const down = () => {
+    held = false
+    stopRepeat()
+    try { bg.setProperty(prop.MORE, { color: 0x3a3a3c }) } catch (e) { /* no press colour */ }
+    repeat = createTimer(450, 160, () => { held = true; run(); draw() })
+  }
+  const up = tap => () => {
+    stopRepeat()
+    try { bg.setProperty(prop.MORE, { color: DARK }) } catch (e) { /* no press colour */ }
+    if (tap && !held) press(name)
+    held = false
+  }
+  for (const w of [bg, label]) {
+    try {
+      w.addEventListener(event.CLICK_DOWN, down)
+      w.addEventListener(event.CLICK_UP, up(true))
+      w.addEventListener(event.MOVE_OUT, up(false))
+    } catch (e) { /* no events: --dev presses still work */ }
+  }
+}
+
 function pmRow(f, y, value, unit) {
-  button(f + '-', { x: 27, y: y, w: 104, h: 96, text: '−', text_size: 52 }, () => box.step(f, -1))
-  button(f + '+', { x: 259, y: y, w: 104, h: 96, text: '+', text_size: 52 }, () => box.step(f, 1))
+  repeatButton(f + '-', { x: 27, y: y, w: 104, h: 96, text: '−', text_size: 52 }, () => box.step(f, -1))
+  repeatButton(f + '+', { x: 259, y: y, w: 104, h: 96, text: '+', text_size: 52 }, () => box.step(f, 1))
   text(f, { x: 135, y: y + 10, w: 120, h: 54, text_size: sizeFor(value, 48) }, value)
   text(f + 'u', { x: 131, y: y + 64, w: 128, h: 28, text_size: 22, color: GRAY }, unit)
 }
@@ -379,20 +437,173 @@ function buildAdj(st) {
   button('ok', { x: 60, y: 326, w: 270, h: 78, radius: 39, text: 'OK', text_size: 34, color: INK, normal_color: LIME, press_color: 0x7fb31f }, () => { view = 'main' })
 }
 
+// The menu scrolls; so do the lists.
 function buildMenu(st) {
-  let y = 60
+  let y = 40
   const item = (name, label, run) => { button(name, { x: 40, y: y, w: 310, h: 66, text: label }, run); y += 74 }
+  const cur = st.a === 1 ? st.p[0] - 1 : -1
   item('back', '‹ Back', () => { view = 'main' })
-  if (st.a === 1 && !st.no && ratings(st.ek).length && box.restLeft() === null) {
+  if (st.ls) item('list', 'Exercises', () => { view = 'list' })
+  if (st.a === 1 && !st.no && !st.tm && ratings(st.ek).length && box.restLeft() === null) {
     item('norir', 'Log without ' + st.ek.toUpperCase(), () => { view = 'main'; box.log(null) })
   }
   if (box.canFix()) item('fix', 'Fix last set', openFix)
+  if (st.ls) item('older', 'Older sets', openOlder)
+  if (cur >= 0 && st.ls) item('addset', 'Add a set', () => { if (box.add(cur)) view = 'main' })
+  if (st.a === 1 && !st.no) item('skipset', 'Skip this set', () => { if (box.skipWarm()) view = 'main' })
+  if (st.ss) item('finish', 'Finish', () => { view = 'fin' })
+  y += 20
+  text('', { y: y, h: 10 }, '')
+}
+
+function openOlder() {
+  box.older = null
+  box.askOlder()
+  view = 'older'
+}
+
+const dotOf = g => MUSCLE[g] ? MUSCLE[g][1] : null
+
+// The exercises: muscle dot, name, sets done of all. Tap one to go there.
+function buildList(st) {
+  const ls = st.ls || []
+  const cur = st.a === 1 ? st.p[0] - 1 : -1
+  let y = 40
+  button('back', { x: 40, y: y, w: 310, h: 66, text: '‹ Back' }, () => { view = 'main' })
+  y += 74
+  ls.forEach((x, i) => {
+    if (i === cur) add(widget.STROKE_RECT, { x: 37, y: y - 3, w: 316, h: 72, radius: 27, line_width: 3, color: LIME })
+    button('go' + i, { x: 40, y: y, w: 310, h: 66, text: '' }, () => pick(i))
+    const c = dotOf(x[3])
+    if (c) tappable(rect({ x: 56, y: y + 26, w: 14, h: 14, radius: 7 }, c), 'go' + i)
+    text('', { x: 78, y: y, w: 200, h: 66, text_size: 24, align_h: align.LEFT, text_style: text_style.ELLIPSIS }, x[0], 'go' + i)
+    text('', { x: 274, y: y, w: 62, h: 66, text_size: 24, color: x[1] >= x[2] ? LIME : GRAY, align_h: align.RIGHT }, x[1] + '/' + x[2], 'go' + i)
+    y += 74
+  })
+  text('', { y: y, h: 30 }, '')
+}
+
+// An exercise picked or swiped to: there when it has sets left, its "No sets left" when not.
+function pick(i) {
+  const ls = box.st.ls
+  if (!ls || !ls[i]) return
+  if (ls[i][5]) {
+    if (!(box.st.a === 1 && box.st.p[0] - 1 === i)) box.go(i)
+    view = 'main'
+  } else {
+    exdI = i
+    view = 'exd'
+  }
+}
+
+// The sets done, latest first. Tap one to fix it.
+function buildOlder() {
+  let y = 40
+  button('back', { x: 40, y: y, w: 310, h: 66, text: '‹ Back' }, () => { view = 'main' })
+  y += 74
+  const o = box.older
+  if (!o) return text('', { y: y + 20, h: 40, color: GRAY }, 'Asking the phone…')
+  if (!o.length) return text('', { y: y + 20, h: 40, color: GRAY }, 'Nothing logged yet')
+  o.forEach((x, i) => {
+    button('old' + i, { x: 40, y: y, w: 310, h: 86, text: '' }, () => { if (box.openFix(x)) { view = 'fix'; viewFor = x.s } })
+    const c = dotOf(x.g)
+    if (c) tappable(rect({ x: 56, y: y + 20, w: 14, h: 14, radius: 7 }, c), 'old' + i)
+    text('', { x: 78, y: y + 6, w: 260, h: 34, text_size: 24, align_h: align.LEFT, text_style: text_style.ELLIPSIS }, x.x, 'old' + i)
+    text('', { x: 78, y: y + 42, w: 260, h: 34, text_size: 22, color: GRAY, align_h: align.LEFT, text_style: text_style.ELLIPSIS },
+      load(x, x.w, x.r) + rk(x.e, x.ek) + (x.sd ? ' ' + SIDE[x.sd] : ''), 'old' + i)
+    y += 94
+  })
+  text('', { y: y, h: 30 }, '')
+}
+
+// An exercise with no sets left: one more, or swipe on. A combo offers a set of each.
+function buildExd(st) {
+  const ls = st.ls || []
+  const x = ls[exdI]
+  if (!x) { view = 'main'; return build(st) }
+  const members = ls.map((q, i) => i).filter(i => ls[i][4] === x[4])
+  const back = box.restLeft() !== null ? 'Back to rest' : 'Back'
+  if (members.length > 1) {
+    text('', { y: 30, h: 36, color: GRAY }, (exdI + 1) + '/' + ls.length + ' · No sets left')
+    text('', { y: 70, h: 44, text_size: 32 }, 'Combo')
+    let y = 120
+    members.slice(0, 3).forEach(i => {
+      button('add' + i, { x: 40, y: y, w: 310, h: 66, text: '', }, () => { if (box.add(i)) view = 'main' })
+      text('', { x: 56, y: y, w: 280, h: 66, text_size: 24, align_h: align.LEFT, text_style: text_style.ELLIPSIS }, '+ set: ' + ls[i][0], 'add' + i)
+      y += 74
+    })
+    button('back', { x: 60, y: Math.max(y + 6, 346), w: 270, h: 66, radius: 33, text: back }, () => { view = 'main' })
+    return
+  }
+  const m = MUSCLE[x[3]]
+  if (m) add(widget.STROKE_RECT, { x: 3, y: 3, w: 384, h: 444, radius: 81, line_width: 6, color: m[1] })
+  text('', { y: 30, h: 36, color: GRAY }, (exdI + 1) + '/' + ls.length + ' · No sets left')
+  nameBlock({ x: x[0], g: x[3] }, 80, 30)
+  button('add' + exdI, { x: 60, y: 236, w: 270, h: 78, radius: 39, text: 'Add a set', text_size: 32, color: INK, normal_color: LIME, press_color: 0x7fb31f }, () => { if (box.add(exdI)) view = 'main' })
+  button('back', { x: 60, y: 326, w: 270, h: 66, radius: 33, text: back }, () => { view = 'main' })
+}
+
+// The picture of an exercise, large. The muscle drawing stands in until it has come.
+function buildPic(st) {
+  const ls = st.ls || []
+  const x = ls[picI]
+  if (!x) { view = picFrom; return build(st) }
+  const resting = box.restLeft() !== null && picFrom === 'main'
+  const m = MUSCLE[x[3]]
+  if (resting) buildRing()
+  else if (m) add(widget.STROKE_RECT, { x: 3, y: 3, w: 384, h: 444, radius: 81, line_width: 6, color: m[1] })
+  const isCur = st.a === 1 && st.p[0] - 1 === picI
+  const top = resting ? 'Next · ' : (picI + 1) + '/' + ls.length + ' · ' + (isCur ? pos(st) : x[5] ? x[1] + '/' + x[2] + ' sets' : 'No sets left')
+  text('pt', { x: 40, y: 24, w: 310, h: 40, color: GRAY }, resting ? top + clock(box.restLeft()) : top, 'picback')
+  actions.picback = () => { view = picFrom }
+  const has = x[6] && pics.has(x[6])
+  const src = has ? 'data://' + x[6] : m ? 'm_' + x[3] + '.png' : null
+  if (src) tappable(add(widget.IMG, { x: 70, y: 68, w: 250, h: 250, src: src }), 'picback')
+  else text('', { x: 70, y: 68, w: 250, h: 250, color: GRAY }, 'No picture', 'picback')
+  text('', { x: 30, y: 324, w: 330, h: 40, text_size: 28, text_style: text_style.ELLIPSIS }, x[0], 'picback')
+  if (m) text('', { y: 364, h: 30, text_size: 22, color: m[1] }, m[0], 'picback')
+}
+
+const notDone = st => (st.ls || []).reduce((a, x) => a + Math.max(0, x[2] - x[1]), 0)
+
+// Asks once.
+function buildFin(st) {
+  const n = notDone(st)
+  text('', { y: 60, h: 50, text_size: 40 }, 'Finish?')
+  text('', { y: 120, h: 40, color: n ? ORANGE : GRAY }, n ? n + (n === 1 ? ' set' : ' sets') + ' not done' : 'All sets done')
+  button('finok', { x: 60, y: 200, w: 270, h: 78, radius: 39, text: 'Finish', text_size: 34, color: INK, normal_color: LIME, press_color: 0x7fb31f }, () => { box.finish() })
+  if (st.ls) button('list', { x: 60, y: 292, w: 270, h: 66, radius: 33, text: 'Exercises' }, () => { view = 'list' })
+  text('ln', { x: 24, y: 372, w: 342, h: 40, color: GRAY }, statusOf(box)[0])
+}
+
+function buildSum() {
+  text('', { y: 70, h: 40, color: GRAY }, 'Saved')
+  text('', { y: 120, h: 120, text_size: 100 }, String(box.sum.n))
+  text('', { y: 250, h: 40, color: GRAY }, box.sum.n === 1 ? 'set. Details on your phone' : 'sets. Details on your phone')
+  button('sumok', { x: 60, y: 320, w: 270, h: 66, radius: 33, text: 'OK' }, () => { box.sum = null })
+}
+
+// What the phone has for today, to start from here.
+function buildStart(st) {
+  text('', { y: 70, h: 36, color: GRAY }, 'Today')
+  text('', { x: 24, y: 110, w: 342, h: 90, text_size: 34, text_style: text_style.WRAP }, st.td.x)
+  text('', { y: 200, h: 36, color: GRAY }, st.td.n + (st.td.n === 1 ? ' exercise' : ' exercises'))
+  button('start', { x: 60, y: 270, w: 270, h: 78, radius: 39, text: 'Start', text_size: 34, color: INK, normal_color: LIME, press_color: 0x7fb31f }, () => box.start())
+  // A "Saved" left from the workout before is no news here: only the start's own line.
+  const [line, kind] = statusOf(box)
+  text('ln', { x: 24, y: 360, w: 342, h: 40, color: GRAY }, kind === 'ok' ? '' : line)
+}
+
+function buildWait() {
+  text('', { y: 100, h: 50, text_size: 34 }, 'No workout yet')
+  text('', { x: 30, y: 160, w: 330, h: 80, color: GRAY, text_style: text_style.WRAP }, 'Open openGym on the phone and start one')
+  button('again', { x: 60, y: 290, w: 270, h: 78, radius: 39, text: 'Try again', text_size: 30 }, () => box.hello())
 }
 
 // Fix: the last set done, its numbers and rating, then Undo or OK.
 function fixRow(f, y, value, unit) {
-  button('f' + f + '-', { x: 30, y: y, w: 92, h: 66, text: '−', text_size: 44 }, () => box.fixStep(f, -1))
-  button('f' + f + '+', { x: 268, y: y, w: 92, h: 66, text: '+', text_size: 44 }, () => box.fixStep(f, 1))
+  repeatButton('f' + f + '-', { x: 30, y: y, w: 92, h: 66, text: '−', text_size: 44 }, () => box.fixStep(f, -1))
+  repeatButton('f' + f + '+', { x: 268, y: y, w: 92, h: 66, text: '+', text_size: 44 }, () => box.fixStep(f, 1))
   text('f' + f, { x: 124, y: y - 2, w: 142, h: 42, text_size: sizeFor(value, 34) }, value)
   text('f' + f + 'u', { x: 124, y: y + 40, w: 142, h: 26, text_size: 20, color: GRAY }, unit)
 }
@@ -419,44 +630,54 @@ function buildFix() {
 
 function build(st, kind, line) {
   ring = null
+  stopRepeat()
+  if (box.sum) return buildSum()
   if (!st) return message('openGym', 'Waiting for the phone')
-  if (st.a === 0) return message('No workout', 'Start one in openGym on the phone')
+  if (st.a === 0) return st.td ? buildStart(st) : buildWait()
   if (box.hold) return buildHold(st)
   if (st.a === 1 && view === 'adj' && !st.no) return buildAdj(st)
   if (view === 'fix' && box.fx) return buildFix()
   if (view === 'menu') return buildMenu(st)
+  if (view === 'list') return buildList(st)
+  if (view === 'older') return buildOlder()
+  if (view === 'exd') return buildExd(st)
+  if (view === 'pic') return buildPic(st)
+  if (view === 'fin' || (view === 'main' && st.a === 2 && box.restLeft() === null)) return buildFin(st)
   if (box.restLeft() !== null) return buildRest(st, kind, line)
-  if (st.a === 2) {
-    message('All sets done', 'Finish the workout on the phone')
-    if (box.canFix()) button('fix', { x: 60, y: 340, w: 270, h: 66, radius: 33, text: 'Fix last set' }, openFix)
-    return
-  }
   buildSet(st, kind, line)
 }
 
 // What the buttons and fixed texts depend on. The values and some lines change in place.
-const shape = (st, more) => JSON.stringify([st && [st.a, st.s, st.x, st.n, st.p, st.no, st.ek, st.e, st.u, st.bw, st.side, st.sd, st.wu, st.g, st.l, st.tm, st.f && st.f.s], more])
+const shape = (st, more) => JSON.stringify([st && [st.a, st.s, st.x, st.n, st.p, st.no, st.ek, st.e, st.u, st.bw, st.side, st.sd, st.wu, st.g, st.l, st.tm, st.f && st.f.s, st.cb, st.td, st.ls], more])
+
+// Which sub-screens belong to what: the set (Change), the set being fixed (Fix), or the workout.
+const SET_BOUND = ['adj']
 
 function draw() {
   const st = box.st
-  // A sub-screen belongs to its set: when the phone moves on, so does the watch.
-  // Fix belongs to the last set, the menu to the workout.
-  const base = st ? (st.a === 1 ? st.s : st.a) : null
-  const s = view === 'fix' ? (st && st.f ? st.f.s : null) : base
+  // A sub-screen belongs to its set or its workout: when the phone moves on, so does the watch.
+  const cur = st ? (st.a === 1 ? st.s : st.a) : null
+  const s = view === 'fix' ? (box.fx ? box.fx.s : null) : SET_BOUND.indexOf(view) >= 0 ? cur : st && st.a ? st.ss : null
   if (view !== 'main' && (s !== viewFor || (view === 'fix' && !box.fx))) view = 'main'
-  viewFor = view === 'fix' ? s : base
+  viewFor = view === 'fix' ? s : SET_BOUND.indexOf(view) >= 0 ? cur : st && st.a ? st.ss : null
   const [line, kind] = statusOf(box)
   const left = box.restLeft()
   const r = left === null ? null : box.restInfo()
   const saved = box.note && box.note.t === 'saved' ? box.note.p.id : null
-  const now = shape(st, [view, kind, saved, box.quiet, !!r, r && r.p, r && r.sw, st && weightOnly(st), box.fx && box.fx.e, box.canFix(), !!box.hold])
+  const x = st && st.ls ? st.ls[view === 'pic' ? picI : exdI] : null
+  const now = shape(st, [view, kind, saved, box.quiet, !!r, r && r.p, r && r.sw, st && weightOnly(st), box.fx && box.fx.e, box.canFix(),
+    !!box.hold, !!box.sum, view === 'older' && box.older, view === 'exd' && exdI, view === 'pic' && [picI, picFrom, x && x[6] && pics.has(x[6])],
+    view === 'fin' || (st && st.a === 2) ? line : null])
   if (now !== drawn) {
+    const scrolled = drawn && JSON.parse(drawn)[1][0] !== view
     drawn = now
     widgets.forEach(w => deleteWidget(w))
     widgets = []
     live = {}
     actions = {}
     build(st, kind, line)
+    // A list scrolled down must not leave the next screen scrolled.
+    if (scrolled) try { page.scrollTo({ y: 0 }) } catch (e) { /* stays */ }
   }
   if (view === 'fix' && box.fx) {
     set('fw', num(box.fx.w))
@@ -475,10 +696,70 @@ function draw() {
   } else if (left === null) set('ot', overText())
   else {
     set('left', clock(left))
+    if (view === 'pic') set('pt', 'Next · ' + clock(left))
     const T = r.T || left
     drawRing(T > 0 ? left / T : 0)
   }
   keepOn()
+}
+
+// Sideways: the next or previous exercise, a combo as one stop; at either end a bump. On the
+// picture screen it stays on pictures.
+function swipe(d) {
+  const st = box.st
+  const ls = st && st.ls
+  if (!ls || box.pending) return
+  const units = ls.map((x, i) => i).filter(i => ls[i][4] === i)
+  const from = view === 'exd' ? exdI : view === 'pic' ? picI : st.a === 1 ? st.p[0] - 1 : ls.length - 1
+  const k = units.indexOf(ls[from] ? ls[from][4] : 0) + d
+  if (k < 0 || k >= units.length) { buzz('tick'); return }
+  const members = ls.map((x, i) => i).filter(i => ls[i][4] === units[k])
+  const open = members.filter(i => ls[i][5])
+  const to = open.length ? open[0] : members[0]
+  const onPic = view === 'pic'
+  if (open.length) {
+    box.go(to)
+    if (!onPic) view = 'main'
+  } else {
+    exdI = to
+    if (!onPic) view = 'exd'
+  }
+  if (onPic) { picI = to; picFrom = open.length ? 'main' : 'exd' }
+}
+
+function gesture(g) {
+  report({ gesture: g })
+  const home = view === 'main' || view === 'exd' || view === 'pic'
+  if (g === GESTURE_LEFT || g === GESTURE_RIGHT) {
+    if (home && box.st && box.st.a) swipe(g === GESTURE_LEFT ? 1 : -1)
+    else if (g === GESTURE_RIGHT) view = 'main'
+    draw()
+    return true
+  }
+  if (g === GESTURE_UP && (view === 'main' || view === 'exd') && box.st && box.st.a && box.st.ls && !box.hold && !box.sum &&
+    (view === 'exd' || box.st.a === 1)) {
+    picFrom = view
+    picI = view === 'exd' ? exdI : box.st.p[0] - 1
+    view = 'pic'
+    draw()
+    return true
+  }
+  if (g === GESTURE_DOWN && view === 'pic') {
+    view = picFrom
+    draw()
+    return true
+  }
+  return false
+}
+
+// The pictures to have, the current exercise's first, then the ones after it.
+function wantPics() {
+  const st = box.st
+  if (!pics || !st || !st.ls) return
+  const at = st.a === 1 ? st.p[0] - 1 : 0
+  const order = st.ls.slice(at).concat(st.ls.slice(0, at)).map(x => x[6])
+  if (view === 'pic' && st.ls[picI]) order.unshift(st.ls[picI][6])
+  pics.want(order, box.key())
 }
 
 Page({
@@ -496,8 +777,20 @@ Page({
       now: () => Date.now(),
       id: () => Date.now().toString(36) + '-' + Math.floor(Math.random() * 1e9).toString(36)
     }, readFile())
+    pics = createPics({
+      send: m => transmit(messageFrame(sidePort || PHONE_PORT, m)),
+      write: (name, bytes) => {
+        try { writeFileSync({ path: name, data: bytes.buffer }) } catch (e) { return false }
+        return true
+      },
+      remove: name => { try { rmSync({ path: name }) } catch (e) { /* gone */ } },
+      read: () => readFile(PICS),
+      save: t => { try { writeFileSync({ path: PICS, data: new Uint8Array(utf8Encode(t)).buffer }) } catch (e) { /* asked again */ } },
+      now: () => Date.now()
+    })
     report({ page: 'open' })
     draw()
+    try { onGesture({ callback: gesture }) } catch (e) { /* buttons only */ }
     ble.createConnect(onData)
     ble.addListener(up => {
       sidePort = 0
@@ -507,6 +800,9 @@ Page({
     timer = createTimer(1000, 1000, () => {
       if (!sidePort && Date.now() - openedAt >= 5000) sendOpen()
       box.tick()
+      // Older sets: asked again until the phone answers.
+      if (view === 'older' && !box.older && Date.now() % 3000 < 1000) box.askOlder()
+      wantPics()
       draw()
     })
   },
@@ -517,6 +813,8 @@ Page({
   onDestroy() {
     report({ page: 'close' })
     if (timer) stopTimer(timer)
+    stopRepeat()
+    try { offGesture() } catch (e) { /* none */ }
     try { if (vibrator) vibrator.stop() } catch (e) { /* nothing to stop */ }
     if (sidePort) transmit(closeFrame(sidePort))
     ble.removeListener()

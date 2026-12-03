@@ -1,15 +1,18 @@
 // What the watch app (watch/) shows and what a set logged on it does to the workout. Pure: the
 // wiring to the native bridge is watch-bridge.js, the message format is in watch/README.md.
-import { lastEntryFor, modeOf, isTimed, isBw, isPerSide, repStep, EFFORT, effortOf, supersetUnits, unitOf, cascadeWeight, bestWeightForEntry, removeRowAt } from './history.js'
+import { lastEntryFor, modeOf, isTimed, isBw, isPerSide, repStep, EFFORT, effortOf, supersetUnits, unitOf, cascadeWeight, bestWeightForEntry, removeRowAt, setSpanAt, rowsWithExtraSet, effectiveRoutines } from './history.js'
 import { nextUnfinishedUnit, supersetFlowStep, restAfterSet, restSecFor, warmupRestSecFor } from './supersetFlow.js'
 import { pyramidRestFor } from './pyramid.js'
 import { isWarmupRow, isSideSet, isDropSet, isRestPauseSet, hasCompletedWork, setSideField, toggleSide, WEIGHT_ORIGIN_MANUAL } from './workout-model.js'
 import { weightIncrement } from './progression.js'
-import { exOr } from './exercises.js'
+import { exOr, figureOf } from './exercises.js'
 import { exerciseNameFor } from './i18n-core.js'
 import { GROUP_COLOR_IDS, groupOfExercise } from './muscle-colors.js'
 import { kindOfEntry } from './conditioning.js'
 import { usesStopwatch } from './activities.js'
+import { todayISO } from './format.js'
+import { deriveSessionName } from './session-merge.js'
+import { picName } from './watch-pics.js'
 
 const cfgOf = e => ({ ...(e.target || {}), id: e.id })
 const list = v => (Array.isArray(v) ? v : [])
@@ -93,12 +96,12 @@ function rowView(S, A, idx, i, sd) {
   const k = kin.indexOf(row)
   const v = {
     s: sideKey(A, idx, i, sd),
-    x: Array.from(exerciseNameFor(exOr(e.id)) || '').slice(0, 80).join(''),
+    x: nameOf(e, 80),
     n: pairs ? [Math.floor(k / 2) + 1, Math.ceil(kin.length / 2)] : [k + 1, kin.length],
     p: [idx + 1, A.entries.length],
   }
-  const g = groupOfExercise(exOr(e.id))
-  if (GROUP_COLOR_IDS.includes(g)) v.g = g
+  const g = groupOf(e)
+  if (g) v.g = g
   if (warm) v.wu = 1
   if (!watchCanLog(e, i)) return { ...v, no: 1 }
   if (timed) {
@@ -144,15 +147,55 @@ export function lastDone(A) {
   return best
 }
 
+// An exercise as the watch names it, to go to it or add a set to it: session, index, exercise id.
+export const exKey = (A, idx) => [A.id || A.start, idx, A.entries[idx]?.id].join('|')
+
+const nameOf = (e, max) => Array.from(exerciseNameFor(exOr(e.id)) || '').slice(0, max).join('')
+const groupOf = e => { const g = groupOfExercise(exOr(e.id)); return GROUP_COLOR_IDS.includes(g) ? g : '' }
+
+/**
+ * The workout's exercises for the watch's list and its swipes, at most 40:
+ * [name, work sets done, work sets, muscle group or '', first exercise of its combo, open, picture,
+ * exercise id], open 1 while any row of it, warm-ups too, is still to do; picture the name its
+ * picture goes by (watch-pics.js), '' for none. A combo is one stop when swiping.
+ */
+export function exerciseList(A, S) {
+  const units = supersetUnits(A.entries)
+  const fig = figureOf(S)
+  return A.entries.slice(0, 40).map((e, idx) => {
+    const work = list(e.sets).filter(s => !isWarmupRow(s))
+    return [nameOf(e, 28), work.filter(s => s.done).length, work.length, groupOf(e), unitOf(units, idx)[0], hasWork(e) ? 1 : 0, picName(e.id, fig), String(e.id)]
+  })
+}
+
+/** What Start on the watch would begin today: { x: name, n: exercises, r: routine ids }, or null. */
+export function todayPlan(S, iso = todayISO()) {
+  if (!list(S?.routines).length || !S.dayPlan || !S.week) return null
+  const rs = effectiveRoutines(S, iso).filter(r => list(r.ex).length)
+  if (!rs.length) return null
+  return {
+    x: Array.from(deriveSessionName(rs.map(r => r.name || '')) || '').slice(0, 40).join(''),
+    n: rs.reduce((n, r) => n + list(r.ex).length, 0),
+    r: rs.map(r => r.id).join(',')
+  }
+}
+
 /** What the watch shows now. a: 0 no workout, 1 a set to do, 2 every set is done. */
-export function watchState(S) {
+export function watchState(S, iso = todayISO()) {
   const A = liveSession(S)
-  if (!A) return { t: 'st', a: 0 }
+  if (!A) {
+    // Nothing on the phone at all: the watch may start today's workout. An edit is not nothing.
+    const td = S?.active ? null : todayPlan(S, iso)
+    return td ? { t: 'st', a: 0, td } : { t: 'st', a: 0 }
+  }
   const last = lastDone(A)
+  const ls = { ss: String(A.id || A.start), ls: exerciseList(A, S) }
   const f = last ? { f: rowView(S, A, last.idx, last.i, last.sd) } : {}
   const at = currentSet(A)
-  if (!at) return { t: 'st', a: 2, ...f }
-  const st = { t: 'st', a: 1, ...rowView(S, A, at.idx, at.i, at.sd) }
+  if (!at) return { t: 'st', a: 2, ...ls, ...f }
+  const st = { t: 'st', a: 1, ...ls, ...rowView(S, A, at.idx, at.i, at.sd) }
+  const unit = unitOf(supersetUnits(A.entries), at.idx)
+  if (unit.length > 1) st.cb = [unit.indexOf(at.idx) + 1, unit.length]
   if (!st.no && !st.wu) {
     const e = A.entries[at.idx]
     const row = e.sets[at.i]
@@ -251,8 +294,8 @@ function valuesOf(S, set, msg, timed) {
 
 /**
  * What to do with a message from the watch that changes a set: `log` ticks set s with its values,
- * `fix` changes the values of done set s, `undo` unticks it, `skip` removes warm-up s before it is
- * done. `handled` are the ids already saved.
+ * `fix` changes the values of done set s, `undo` unticks it, `skip` removes set s (both rows of
+ * a hold by side) before it is done. `handled` are the ids already saved.
  * Returns { status: 'ignore' } | { status: 'dup' } | { status: 'reject', reason } |
  * { status: 'ok', t, idx, i, ...values }.
  */
@@ -272,9 +315,11 @@ export function checkSet(S, msg, handled = []) {
   else if (!doneOf(set, sd)) return no('undone')
   if (!watchCanLog(e, i)) return no('phone')
   if (t === 'skip') {
-    if (!isWarmupRow(set)) return no('bad')
+    // The whole set goes, both rows of a hold by side: none of it may be done yet.
+    const [start, count] = setSpanAt(e.sets, i)
+    if (e.sets.slice(start, start + count).some(hasCompletedWork)) return no('done')
     // The phone keeps one row in an exercise (removeRowAt); the watch does not decide otherwise.
-    if (e.sets.length <= 1) return no('phone')
+    if (e.sets.length <= count) return no('phone')
     return { status: 'ok', t, idx, i, sd }
   }
   if (t === 'undo') return { status: 'ok', t, idx, i, sd }
@@ -382,7 +427,7 @@ export function undoLog(S, idx, i, sd) {
   A.cur = idx
 }
 
-/** Removes a warm-up that was not done, as its row's remove would. */
+/** Removes a set that was not done, as its row's remove would: a warm-up, or a set skipped. */
 export function skipWarm(S, idx, i) {
   const e = S.active.entries[idx]
   e.sets = removeRowAt(e.sets, i)
@@ -421,4 +466,61 @@ export function tickLog(S, idx, i, now = Date.now(), sd) {
   if (step?.unitDone) return { stop: true, rest: next?.length && !beforeWarmup ? rest : null }
   if (step?.nextIdx != null) A.cur = step.nextIdx
   return { stop: false, rest: step?.roundDone ? rest : null }
+}
+
+/**
+ * The sets done that the watch could have logged, the latest first, at most `max`, for its "Older
+ * sets": each as Fix shows it. A left/right row is two, right first.
+ */
+export function olderSets(S, max = 10) {
+  const A = liveSession(S)
+  if (!A) return []
+  const done = []
+  A.entries.forEach((e, idx) => list(e.sets).forEach((s, i) => {
+    if (!hasCompletedWork(s) || !watchCanLog(e, i)) return
+    if (isSideSet(s)) for (const sd of ['L', 'R']) { if (s.sides[sd].done) done.push({ idx, i, sd, at: Number(s.at) || 0, k: sd === 'R' ? 1 : 0 }) }
+    else done.push({ idx, i, at: Number(s.at) || 0, k: 0 })
+  }))
+  done.sort((a, b) => b.at - a.at || b.idx - a.idx || b.i - a.i || b.k - a.k)
+  return done.slice(0, max).map(d => rowView(S, A, d.idx, d.i, d.sd))
+}
+
+/**
+ * What to do with a message from the watch that moves the workout: `go` makes exercise x the one
+ * to do (a swipe, or picked in the list), `add` adds a set to it and goes there, `fin` finishes
+ * session x, `start` begins today's workout, whose routines are r.
+ * Returns { status: 'ignore' | 'dup' } | { status: 'reject', reason } | { status: 'ok', t, idx, ids }.
+ */
+export function checkMove(S, msg, handled = [], iso = todayISO()) {
+  const no = reason => ({ status: 'reject', reason })
+  if (typeof msg?.id !== 'string' || !ID.test(msg.id)) return { status: 'ignore' }
+  if (handled.includes(msg.id)) return { status: 'dup' }
+  const t = msg.t
+  if (!['go', 'add', 'fin', 'start'].includes(t)) return { status: 'ignore' }
+  const A = liveSession(S)
+  if (t === 'start') {
+    if (S?.active) return no('over')
+    const td = todayPlan(S, iso)
+    if (!td || msg.r !== td.r) return no('stale')
+    return { status: 'ok', t, ids: td.r.split(',') }
+  }
+  if (typeof msg.x !== 'string') return no('bad')
+  if (!A || msg.x.split('|')[0] !== String(A.id || A.start)) return no('over')
+  if (t === 'fin') return msg.x === String(A.id || A.start) ? { status: 'ok', t } : no('bad')
+  const idx = Number(msg.x.split('|')[1])
+  if (!Number.isInteger(idx) || !A.entries[idx] || exKey(A, idx) !== msg.x) return no('stale')
+  return { status: 'ok', t, idx }
+}
+
+/** Makes exercise idx the one to do, in a draft of S, as picking it on the phone would. */
+export function goTo(S, idx) {
+  S.active.cur = idx
+}
+
+/** One more set of exercise idx, in a draft of S, as its Add set would; and it is the one to do. */
+export function addSet(S, idx) {
+  const e = S.active.entries[idx]
+  e.sets = rowsWithExtraSet(e)
+  delete e.topW
+  S.active.cur = idx
 }

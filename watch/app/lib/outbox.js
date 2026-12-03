@@ -18,8 +18,10 @@ const round = v => Math.round(v * 100) / 100
 const stepR = (r, dir, x) => x.tm ? Math.min(HOLD_MAX, Math.max(x.rs || 5, r + dir * (x.rs || 5))) : Math.min(999, Math.max(0, r + dir * (x.rs || 1)))
 const num = v => typeof v === 'number' && isFinite(v)
 
-// What a pending change is: log a set, fix the last one, undo it, skip a warm-up.
-const KINDS = ['log', 'fix', 'undo', 'skip']
+// What a pending change is: log a set, fix one, undo it, skip one; or move the workout: go to an
+// exercise, add a set to one, finish, start. A move names its exercise, workout or routines in s.
+const KINDS = ['log', 'fix', 'undo', 'skip', 'go', 'add', 'fin', 'start']
+const MOVES = ['go', 'add', 'fin', 'start']
 const hasValues = t => t === 'log' || t === 'fix'
 const kindOf = p => p.t || 'log'
 
@@ -40,8 +42,11 @@ export function createOutbox(io, saved) {
     pending: readPending(saved),
     note: null,      // { t: 'saved' | 'rej' | 'full', reason, p }
     quiet: false,
-    fx: null,        // the last set as Fix shows it, with the values being changed
-    hold: null       // a timed hold running: { s, T, end }, in ms; only on the watch until logged
+    fx: null,        // the set Fix shows, with the values being changed
+    fxFrom: null,    // that set as the phone had it
+    hold: null,      // a timed hold running: { s, T, end }, in ms; only on the watch until logged
+    older: null,     // the sets done, latest first, as the phone sent them for Older sets
+    sum: null        // the workout just finished from here: { n } sets
   }
   let k = null
   let rest = null    // { id, end, left when paused, T, p, sw, nudged, over }
@@ -65,6 +70,8 @@ export function createOutbox(io, saved) {
   const sendPending = () => {
     const p = box.pending
     const t = kindOf(p)
+    if (t === 'start') return ask({ t: t, k: k, id: p.id, r: p.s })
+    if (MOVES.indexOf(t) >= 0) return ask({ t: t, k: k, id: p.id, x: p.s })
     return ask(hasValues(t) ? { t: t, k: k, id: p.id, s: p.s, w: p.w, r: p.r, e: p.e, ek: p.ek } : { t: t, k: k, id: p.id, s: p.s })
   }
 
@@ -209,6 +216,7 @@ export function createOutbox(io, saved) {
   }
 
   box.onMessage = msg => {
+    if (msg && msg.t === 'ol' && Array.isArray(msg.o)) { box.older = msg.o; return }
     if (!msg || msg.t !== 'st' || (msg.a !== 0 && msg.a !== 1 && msg.a !== 2)) return
     const p = box.pending
     const newKey = typeof msg.k === 'string' && msg.k !== k
@@ -221,6 +229,11 @@ export function createOutbox(io, saved) {
       box.note = { t: 'saved', p: p }
       tries = 0
       io.save('')
+      if (kindOf(p) === 'fin') box.sum = { n: p.n || 0 }
+      // The next set without a rest: the other side, or the next exercise of a combo. Buzzed
+      // twice, as it comes at once.
+      else if (kindOf(p) === 'log' && msg.a === 1 && !msg.rt && msg.s !== p.s &&
+        ((p.sd === 'L' && msg.sd === 'R') || (msg.cb && p.s.split('|')[1] !== msg.s.split('|')[1]))) io.buzz('next')
     } else if (p && msg.rej && msg.rej[0] === p.id) {
       box.pending = null
       box.note = { t: 'rej', reason: msg.rej[1], p: p }
@@ -237,6 +250,40 @@ export function createOutbox(io, saved) {
 
   box.canLog = () => !!box.st && box.st.a === 1 && !box.st.no && !box.pending && !box.hold &&
     box.restLeft() === null && io.now() - shownAt >= GUARD_MS
+
+  // An exercise of the list, as the phone names it: workout, index, exercise id.
+  const exKey = i => box.st && box.st.ls && box.st.ls[i] ? box.st.ss + '|' + i + '|' + box.st.ls[i][7] : null
+  const canMove = () => !!box.st && !box.pending && !box.hold && box.st.a !== 0 && !!box.st.ss
+
+  /** Makes exercise i of the list the one to do, on the phone too. */
+  box.go = i => {
+    const key = exKey(i)
+    if (!canMove() || !key) return false
+    return queue({ t: 'go', s: key, x: box.st.ls[i][0] })
+  }
+  /** One more set of exercise i of the list, and it is the one to do. */
+  box.add = i => {
+    const key = exKey(i)
+    if (!canMove() || !key) return false
+    return queue({ t: 'add', s: key, x: box.st.ls[i][0] })
+  }
+  /** Finishes the workout on the phone, as its Finish does. */
+  box.finish = () => {
+    if (!canMove()) return false
+    const n = box.st.ls ? box.st.ls.reduce((a, x) => a + x[1], 0) : 0
+    return queue({ t: 'fin', s: box.st.ss, n: n })
+  }
+  /** Starts the workout the phone has for today. */
+  box.start = () => {
+    const td = box.st && box.st.a === 0 && box.st.td
+    if (!td || box.pending || typeof td.r !== 'string') return false
+    box.sum = null
+    return queue({ t: 'start', s: td.r, x: td.x })
+  }
+  /** The secret, once the phone has given it: pictures are asked for with it too. */
+  box.key = () => k
+  /** Asks the phone for the sets done, for Older sets. Not kept: asked again while it is open. */
+  box.askOlder = () => (k ? io.send({ t: 'old', k: k }) : false)
 
   box.step = (f, dir) => {
     const st = box.st
@@ -288,21 +335,23 @@ export function createOutbox(io, saved) {
     return logNow(Math.max(1, Math.round(held / 1000)), null)
   }
 
-  /** Skips the warm-up on the screen. */
+  /** Skips the set on the screen: a warm-up, or any set, from the menu. */
   box.skipWarm = () => {
-    if (!box.canLog() || !box.st.wu) return false
-    return queue({ t: 'skip', s: box.st.s, x: box.st.x, n: box.st.n })
+    if (!box.canLog()) return false
+    return queue({ t: 'skip', s: box.st.s, x: box.st.x, n: box.st.n, wu: box.st.wu })
   }
 
   /** Whether there is a last set to fix, and nothing else on its way. */
   box.canFix = () => !!box.st && !!box.st.f && box.st.a !== 0 && !box.pending && !box.hold
 
-  /** Opens Fix with the last set's values. */
-  box.openFix = () => {
+  /** Opens Fix with the last set's values, or those of set f, one of the older sets. */
+  box.openFix = f => {
     if (!box.canFix()) return false
-    const f = box.st.f
+    f = f || box.st.f
     box.fx = {}
     for (const key in f) box.fx[key] = f[key]
+    box.fxFrom = f
+    box.fxLast = f === box.st.f
     return true
   }
   box.fixStep = (f, dir) => {
@@ -314,14 +363,15 @@ export function createOutbox(io, saved) {
   /** A rating tap in Fix: picks it, or takes it away when it was picked. */
   box.fixRate = v => { if (box.fx) box.fx.e = box.fx.e === v ? null : v }
 
-  // Fix and undo act on the set Fix was opened for, and only while it is still the last one.
-  const fixable = () => box.fx && box.canFix() && box.st.f.s === box.fx.s
+  // Fix and undo act on the set Fix was opened for: the last one while it still is, or an older
+  // one, which the phone checks is still done.
+  const fixable = () => box.fx && box.canFix() && (!box.fxLast || box.st.f.s === box.fx.s)
 
   /** Sends what Fix changed. Nothing changed: nothing to send. */
   box.sendFix = () => {
     const x = box.fx
     if (!fixable()) return false
-    const f = box.st.f
+    const f = box.fxFrom
     box.fx = null
     if (x.w === f.w && x.r === f.r && x.e === f.e) return true
     return queue({ t: 'fix', s: x.s, w: x.w, r: x.r, e: x.e, ek: x.ek, x: x.x, n: x.n, sd: x.sd, tm: x.tm })
@@ -361,7 +411,7 @@ export function clock(ms) {
 
 export const REASONS = {
   done: 'Already ticked on the phone',
-  stale: 'Set changed on the phone',
+  stale: 'Changed on the phone',
   over: 'That workout is over',
   phone: 'Log this set on the phone',
   bad: 'The phone refused the values',
@@ -369,11 +419,18 @@ export const REASONS = {
 }
 
 export const SIDE = { L: 'left', R: 'right' }
+export { kindOf }
 /** 42 → 0:42, the seconds of a hold. */
 export const secs = s => clock(s * 1000)
 const short = p => (p.tm ? (p.w ? p.w + ' · ' : '') + secs(p.r) : p.w ? p.w + ' × ' + p.r : p.r + ' reps') + (p.sd ? ' ' + SIDE[p.sd] : '')
-const DOING = { log: p => 'Saving ' + short(p) + '…', fix: p => 'Fixing ' + short(p) + '…', undo: () => 'Undoing…', skip: () => 'Skipping…' }
-const DONE = { log: p => 'Saved ' + short(p), fix: p => 'Fixed ' + short(p), undo: () => 'Undone', skip: () => 'Warm-up skipped' }
+const DOING = {
+  log: p => 'Saving ' + short(p) + '…', fix: p => 'Fixing ' + short(p) + '…', undo: () => 'Undoing…', skip: () => 'Skipping…',
+  go: p => 'Going to ' + p.x + '…', add: () => 'Adding a set…', fin: () => 'Finishing…', start: () => 'Starting…'
+}
+const DONE = {
+  log: p => 'Saved ' + short(p), fix: p => 'Fixed ' + short(p), undo: () => 'Undone', skip: p => p.wu ? 'Warm-up skipped' : 'Set skipped',
+  go: () => '', add: () => 'Set added', fin: () => 'Saved', start: () => ''
+}
 
 /** The line at the bottom: [text, kind]. */
 export function statusOf(box) {

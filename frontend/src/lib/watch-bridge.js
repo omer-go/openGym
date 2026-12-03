@@ -4,7 +4,8 @@ import { useStore } from '../store/useStore.js'
 import { useUI } from '../store/useUI.js'
 import { MOBILE, isAndroid, onAppActive } from './mobile.js'
 import { t } from './i18n-core.js'
-import { checkRest, checkSet, doneOf, nudgeFor, restState, setKey, skipWarm, tickLog, undoLog, watchState, writeFix, writeLog } from './watch-link.js'
+import { addSet, checkMove, checkRest, checkSet, doneOf, exKey, goTo, liveSession, nudgeFor, olderSets, restState, setKey, skipWarm, tickLog, undoLog, watchState, writeFix, writeLog } from './watch-link.js'
+import { picOf, pictureBytes, pieces, toBase64 } from './watch-pics.js'
 
 let pluginP = null
 // In an object: the plugin proxy answers any property, `then` too, and would be awaited forever.
@@ -33,6 +34,19 @@ let timer = null
 let chain = Promise.resolve()
 const unsaved = new Set()   // ticked in this run, but not yet known to be on the disk
 const sentLog = []          // the last messages sent, for watch/tools/phone.mjs (no secret: Java adds it)
+
+// The phone's own Finish and Start (sheets.jsx watchMoves), handed in by startWatchLink.
+let moves = null
+
+// A message that is not the state: the older sets, a picture's start. Java adds the secret.
+async function sendOther(msg) {
+  if (!enabled) return
+  const p = await plugin()
+  const out = JSON.stringify(msg)
+  sentLog.push([Date.now(), out])
+  if (sentLog.length > 20) sentLog.shift()
+  try { await p?.link.send({ json: out }) } catch { /* the watch asks again */ }
+}
 
 async function send(extra) {
   if (!enabled || !useStore.getState().ready) return
@@ -90,6 +104,26 @@ const kinds = {
     },
     landed: (A, v, s) => !!A && setKey(A, v.idx, v.i) === rowKey(s) && !doneOf(A.entries[v.idx].sets[v.i], v.sd)
   },
+  go: {
+    apply: ({ idx }) => useStore.getState().update(s => goTo(s, idx), true),
+    landed: (A, v, x) => !!A && A.cur === v.idx && exKey(A, v.idx) === x
+  },
+  add: {
+    apply: ({ idx }) => {
+      const n = useStore.getState().S.active.entries[idx].sets.length
+      useStore.getState().update(s => addSet(s, idx), true)
+      return n
+    },
+    landed: (A, v, x, n) => !!A && exKey(A, v.idx) === x && A.entries[v.idx].sets.length > n
+  },
+  fin: {
+    apply: () => moves.finish(),
+    landed: (A, v, x) => !A || String(A.id || A.start) !== x
+  },
+  start: {
+    apply: ({ ids }) => moves.start(ids),
+    landed: A => !!A
+  },
   skip: {
     apply: ({ idx, i }) => {
       const before = useStore.getState().S.active.entries[idx]
@@ -103,22 +137,28 @@ const kinds = {
     },
     landed: (A, v, s, before) => {
       const e = A?.entries[v.idx]
-      return !!e && e.id === s.split('|')[2] && e.sets.length === before.sets.length - 1
+      return !!e && e.id === s.split('|')[2] && e.sets.length < before.sets.length
     }
   }
 }
 
+const MOVES = ['go', 'add', 'fin', 'start']
+
 async function onSet(msg) {
   if (!useStore.getState().ready) return   // the watch asks again
-  const verdict = unsaved.has(msg.id) ? { status: 'again' } : checkSet(useStore.getState().S, msg, readHandled())
+  const move = MOVES.includes(msg.t)
+  const check = move ? checkMove : checkSet
+  const verdict = unsaved.has(msg.id) ? { status: 'again' } : check(useStore.getState().S, msg, readHandled())
   if (verdict.status === 'ignore') return
   if (verdict.status === 'dup') return send({ ack: msg.id })
   if (verdict.status === 'reject') return send({ rej: [msg.id, verdict.reason] })
   if (verdict.status === 'ok') {
     const { t, status, ...v } = verdict
+    if ((t === 'fin' || t === 'start') && !moves) return send({ rej: [msg.id, 'phone'] })
     const kind = kinds[t]
     const before = kind.apply(v)
-    if (!kind.landed(useStore.getState().S.active, v, msg.s, before)) return send({ rej: [msg.id, 'stale'] })
+    const A = t === 'start' ? liveSession(useStore.getState().S) : useStore.getState().S.active
+    if (!kind.landed(A, v, move ? msg.x : msg.s, before)) return send({ rej: [msg.id, 'stale'] })
     unsaved.add(msg.id)
   }
   // Confirmed only once it is really on the disk. Until then the watch keeps it and asks again.
@@ -141,10 +181,42 @@ function onRest(msg) {
   return send({ ack: msg.id })
 }
 
+// The older sets, as many as go in one message.
+function onOlder() {
+  if (!useStore.getState().ready) return
+  const o = olderSets(useStore.getState().S)
+  while (o.length && JSON.stringify(o).length > 3000) o.pop()
+  return sendOther({ t: 'ol', o })
+}
+
+// A picture the watch asks for, by its name: its start, then its pieces. One at a time; the watch
+// asks again for one that did not all arrive.
+let picBusy = false
+async function onPicture(msg) {
+  const S = useStore.getState().S
+  const A = liveSession(S)
+  if (picBusy || !A || typeof msg.n !== 'string') return
+  const pic = picOf(msg.n, A.entries.map(e => e.id))
+  if (!pic) return sendOther({ t: 'pi', n: msg.n, z: 0 })
+  picBusy = true
+  try {
+    const bytes = await pictureBytes(pic.id, pic.figure)
+    if (!bytes) return sendOther({ t: 'pi', n: msg.n, z: 0 })
+    await sendOther({ t: 'pi', n: msg.n, z: bytes.length })
+    const p = await plugin()
+    for (const piece of pieces(bytes)) {
+      await p?.link.sendBytes({ b64: toBase64(piece) })
+      await new Promise(r => setTimeout(r, 40))
+    }
+  } catch { /* the watch asks again */ } finally { picBusy = false }
+}
+
 function onMessage(msg) {
   // The watch app is open: the notice has done its work, also when this send sees the start.
   if (msg?.t === 'hi') chain = chain.then(() => send({})).then(() => nudgeWatch(false)).catch(() => {})
-  else if (['log', 'fix', 'undo', 'skip'].includes(msg?.t)) chain = chain.then(() => onSet(msg)).catch(() => {})
+  else if (['log', 'fix', 'undo', 'skip', ...MOVES].includes(msg?.t)) chain = chain.then(() => onSet(msg)).catch(() => {})
+  else if (msg?.t === 'old') chain = chain.then(onOlder).catch(() => {})
+  else if (msg?.t === 'pic') onPicture(msg)
   else if (msg?.t === 'rest') chain = chain.then(() => onRest(msg)).catch(() => {})
   // A --dev watch build says what it does (buzz, screen kept on, page shown); logcat shows it.
   else if (msg?.t === 'dbg') console.info('[watch] ' + JSON.stringify(msg.ev))
@@ -164,9 +236,13 @@ async function nudgeWatch(show) {
   } catch { /* an older app, or notifications off */ }
 }
 
-/** Runs the link for as long as the app does. Returns its stop. */
-export function startWatchLink() {
+/**
+ * Runs the link for as long as the app does. Returns its stop. m: the phone's own { finish(),
+ * start(routine ids) }, for the watch's Finish and Start.
+ */
+export function startWatchLink(m) {
   if (!MOBILE) return () => {}
+  moves = m || null
   let gone = false
   const offs = []
   ;(async () => {

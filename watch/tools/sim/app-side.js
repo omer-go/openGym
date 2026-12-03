@@ -4,9 +4,12 @@
 /* global messaging */
 const got = []
 const bytes = s => new TextEncoder().encode(s).buffer
+const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer
 globalThis.fakePhone = {
   got,
-  send: s => messaging.peerSocket.send(bytes(s))
+  send: s => messaging.peerSocket.send(bytes(s)),
+  // A piece of a picture, as base64: bytes, not JSON.
+  sendBytes: s => messaging.peerSocket.send(b64(s))
 }
 AppSideService({
   onInit() {

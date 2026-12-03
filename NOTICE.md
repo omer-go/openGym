@@ -19,6 +19,8 @@ from [**MuscleMap**](https://github.com/melihcolpan/MuscleMap) by Melih Colpan, 
 **MIT License** and reproduced below. MuscleMap ships its path data as Swift source rather than
 `.svg` files; the paths were converted to a JSON module, its sub-group shapes were dropped, and
 nothing else about the artwork was changed.
+The watch app's muscle drawings (`watch/app/assets/bip6/m_*.png`) are those same outlines,
+drawn as pictures with one muscle group coloured in.
 
 ```
 MIT License

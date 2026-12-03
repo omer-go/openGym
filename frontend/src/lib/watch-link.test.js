@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { EXIDX } from './exercises.js'
-import { checkLog, checkRest, checkSet, currentSet, doneOf, nudgeFor, restState, setKey, sideKey, skipWarm, tickLog, undoLog, watchState, writeFix, writeLog } from './watch-link.js'
+import { addSet, checkLog, checkMove, checkRest, checkSet, currentSet, doneOf, exKey, exerciseList, goTo, nudgeFor, olderSets, restState, setKey, sideKey, skipWarm, tickLog, todayPlan, undoLog, watchState, writeFix, writeLog } from './watch-link.js'
 
 const row = (x = {}) => ({ w: 60, r: 8, done: false, ...x })
 const entry = (sets, x = {}) => ({ id: 'c_a', target: { mode: 'reps', sets: sets.length, reps: 8, weight: 60, bodyweight: false, inc: 2.5 }, sets, ...x })
@@ -58,7 +58,7 @@ describe('watchState', () => {
     S.active.cur = 1
     expect(currentSet(S.active)).toEqual({ idx: 2, i: 0 })
     S.active.entries.forEach(e => e.sets.forEach(s => { s.done = true }))
-    expect(watchState(S)).toEqual({ t: 'st', a: 2 })
+    expect(watchState(S)).toMatchObject({ t: 'st', a: 2, ss: 's1' })
   })
 })
 
@@ -148,14 +148,83 @@ describe('fix, undo and skip', () => {
     expect(checkSet(S, msg(S, 'skip'))).toEqual({ status: 'ok', t: 'skip', idx: 0, i: 0 })
     skipWarm(S, 0, 0)
     expect(S.active.entries[0].sets).toEqual([row()])
-    expect(checkSet(S, msg(S, 'skip')).reason).toBe('bad')
+    expect(checkSet(S, msg(S, 'skip')).reason).toBe('phone')
     const W = state([entry([row({ phase: 'warmup' })])])
     expect(checkSet(W, msg(W, 'skip')).reason).toBe('phone')
     W.active.entries[0].sets[0].done = true
     expect(checkSet(W, msg(W, 'skip')).reason).toBe('done')
   })
+  it('skips a work set too, and a hold by side as a whole set', () => {
+    const S = state([entry([row(), row(), row()])])
+    expect(checkSet(S, { ...msg(S, 'skip'), s: setKey(S.active, 0, 1) })).toEqual({ status: 'ok', t: 'skip', idx: 0, i: 1 })
+    skipWarm(S, 0, 1)
+    expect(S.active.entries[0].sets).toHaveLength(2)
+    const H = state([entry([{ sec: 30, side: 'L', done: true, at: 5 }, { sec: 30, side: 'R', done: false }, { sec: 30, side: 'L', done: false }, { sec: 30, side: 'R', done: false }], { target: { mode: 'time', side: true } })])
+    expect(checkSet(H, { ...msg(H, 'skip'), s: setKey(H.active, 0, 1) }).reason).toBe('done')
+    expect(checkSet(H, { ...msg(H, 'skip'), s: setKey(H.active, 0, 3) }).status).toBe('ok')
+    skipWarm(H, 0, 3)
+    expect(H.active.entries[0].sets).toHaveLength(2)
+  })
   it('ignores what it does not know', () => {
     expect(checkSet(one(), msg(one(), 'zap')).status).toBe('ignore')
+  })
+})
+
+describe('the exercise list, combos and moving about', () => {
+  const two = () => state([entry([row({ phase: 'warmup', done: true }), row({ done: true }), row()], { id: '1029' }), entry([row(), row()], { id: 'c_b' })])
+  it('lists the exercises with their work sets done and whether any row is left', () => {
+    const S = two()
+    expect(exerciseList(S.active, S).map(x => x.slice(1, 6))).toEqual([[1, 2, 'chest', 0, 1], [0, 2, '', 1, 1]])
+    expect(exerciseList(S.active, S).map(x => x[6])).toEqual(['p1029m.png', ''])
+    S.active.entries[0].sets[2].done = true
+    expect(exerciseList(S.active, S)[0].slice(1, 6)).toEqual([2, 2, 'chest', 0, 0])
+    expect(watchState(S)).toMatchObject({ a: 1, ss: 's1', ls: exerciseList(S.active, S), p: [2, 2] })
+  })
+  it('makes a combo one stop and says where in it the set is', () => {
+    const S = state([entry([row()], { sg: 'g1' }), entry([row()], { id: 'c_b', sg: 'g1' }), entry([row()], { id: 'c_c' })])
+    expect(exerciseList(S.active, S).map(x => x[4])).toEqual([0, 0, 2])
+    expect(watchState(S).cb).toEqual([1, 2])
+    S.active.entries[0].sets[0].done = true
+    expect(watchState(S).cb).toEqual([2, 2])
+    S.active.entries[1].sets[0].done = true
+    expect(watchState(S).cb).toBe(undefined)
+  })
+  it('goes to an exercise, and adds a set to one', () => {
+    const S = two()
+    const go = { t: 'go', id: 'g-1', x: exKey(S.active, 1) }
+    expect(checkMove(S, go)).toEqual({ status: 'ok', t: 'go', idx: 1 })
+    goTo(S, 1)
+    expect(watchState(S)).toMatchObject({ p: [2, 2], n: [1, 2] })
+    expect(checkMove(S, go, ['g-1']).status).toBe('dup')
+    expect(checkMove(S, { ...go, x: 's1|1|c_x' }).reason).toBe('stale')
+    expect(checkMove(S, { ...go, x: 's9|1|c_b' }).reason).toBe('over')
+    S.active.entries[1].sets.forEach(x => { x.done = true })
+    expect(checkMove(S, { ...go, t: 'add' })).toEqual({ status: 'ok', t: 'add', idx: 1 })
+    addSet(S, 1)
+    expect(S.active.entries[1].sets).toHaveLength(3)
+    expect(watchState(S)).toMatchObject({ p: [2, 2], n: [3, 3], w: 60, r: 8 })
+  })
+  it('finishes the workout it names only', () => {
+    const S = two()
+    expect(checkMove(S, { t: 'fin', id: 'f-1', x: 's1' })).toEqual({ status: 'ok', t: 'fin' })
+    expect(checkMove(S, { t: 'fin', id: 'f-1', x: 's2' }).reason).toBe('over')
+    expect(checkMove({ active: null }, { t: 'fin', id: 'f-1', x: 's1' }).reason).toBe('over')
+  })
+  it('offers the workout of the day when none is running, and starts only that one', () => {
+    const ISO = '2026-08-19'   // a Wednesday
+    const S = { active: null, routines: [{ id: 'r1', name: 'Push', ex: [{ id: '1' }, { id: '2' }] }, { id: 'r2', name: 'Core', ex: [{ id: '3' }] }], week: { 3: ['r1', 'r2'] }, dayPlan: {} }
+    expect(todayPlan(S, ISO)).toEqual({ x: 'Push + Core', n: 3, r: 'r1,r2' })
+    expect(watchState(S, ISO)).toEqual({ t: 'st', a: 0, td: { x: 'Push + Core', n: 3, r: 'r1,r2' } })
+    expect(checkMove(S, { t: 'start', id: 's-1', r: 'r1,r2' }, [], ISO)).toEqual({ status: 'ok', t: 'start', ids: ['r1', 'r2'] })
+    expect(checkMove(S, { t: 'start', id: 's-1', r: 'r1' }, [], ISO).reason).toBe('stale')
+    expect(todayPlan({ ...S, week: {} }, ISO)).toBe(null)
+    expect(checkMove({ ...S, active: { id: 'x', entries: [] } }, { t: 'start', id: 's-1', r: 'r1,r2' }, [], ISO).reason).toBe('over')
+  })
+  it('lists the sets done, the latest first, a side each', () => {
+    const S = state([entry([row({ done: true, at: 5 }), row({ done: true, at: 9 }), row()]), entry([{ sides: { L: { w: 10, r: 8, done: true }, R: { w: 10, r: 7, done: true } }, done: true, at: 7 }], { id: 'c_b', target: { mode: 'reps', side: true, reps: 8 } })])
+    expect(olderSets(S).map(v => v.s)).toEqual(['s1|0|c_a|1|3', 's1|1|c_b|0|1|R', 's1|1|c_b|0|1|L', 's1|0|c_a|0|3'])
+    expect(olderSets(S, 2)).toHaveLength(2)
+    expect(olderSets({ active: null })).toEqual([])
   })
 })
 
