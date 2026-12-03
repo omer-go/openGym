@@ -162,6 +162,20 @@ there.
 given it the key: `{"t":"dbg", ev}` with a buzz, the screen kept on, a button pressed, the page
 opened, resumed or closed. The phone writes them to the log as `[watch] …`.
 
+The watch side runs in the [Zepp OS simulator](https://docs.zepp.com/docs/guides/tools/simulator/)
+(signed in to a Zepp account, the Bip 6 model downloaded and started with its Emulator button).
+`tools/sim.mjs` puts a `--dev` copy of the app on it with a fake phone, `tools/sim/app-side.js`, in
+place of Gadgetbridge and openGym, and drives it over the simulator's DevTools port:
+
+    ZEUS=/path/to/zeus node watch/tools/sim.mjs push   # stays running, pushes again on each change
+    node watch/tools/sim.mjs send '{"t":"st","a":1,"s":"w1|0|0025|0|3","x":"Bench Press","n":[1,3],"p":[1,4],"w":60,"ws":2.5,"r":5,"rs":1,"ek":"rir","e":null,"u":"kg","g":"chest","l":null}'
+    node watch/tools/sim.mjs press e2                  # a button, as with watch.py act
+    node watch/tools/sim.mjs got                       # what the watch sent: log, dbg, …
+    node watch/tools/sim.mjs shot out.png              # its screen
+
+The simulator takes the frame header off and puts it on, so the fake phone sees only the JSON.
+`phone.mjs sent` on an emulator prints real messages to replay here.
+
 An emulator for it: an Android 13+ image, then `adb install -r` the debug APK, and allow its
 notifications (`adb shell pm grant ch.duartesantos.opengym.test android.permission.POST_NOTIFICATIONS`),
 or the start notice is never posted.
