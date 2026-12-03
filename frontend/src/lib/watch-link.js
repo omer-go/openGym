@@ -79,6 +79,12 @@ export function currentSet(A) {
   return { idx, i, sd: nextSide(entries[idx].sets[i]) }
 }
 
+// The watch's weight step: the exercise's own, but never more than 5 lb or 2.5 kg. A larger one
+// (a machine stack of 10 lb) could not reach a weight between, such as 75, and saved workouts
+// have them: + and − are held to repeat, so a small step costs little.
+const WATCH_STEP_MAX = { lb: 5, kg: 2.5 }
+const watchStep = (cfg, unit) => Math.min(weightIncrement(cfg, unit), WATCH_STEP_MAX[unit] || 2.5)
+
 const effortKind = S => { const k = effortOf(S); return EFFORT[k] ? k : 'none' }
 
 // One row as the watch shows it: the set screen's fields, or with `no` the ones it needs to say
@@ -108,7 +114,7 @@ function rowView(S, A, idx, i, sd) {
     // r: the seconds to hold, in steps of 5. No rating: the phone asks none for a hold.
     v.tm = 1
     v.w = Number(row.w) || 0
-    v.ws = weightIncrement(cfg, S.unit)
+    v.ws = watchStep(cfg, S.unit)
     v.r = planOf(row)
     v.rs = 5
     v.ek = 'none'
@@ -122,7 +128,7 @@ function rowView(S, A, idx, i, sd) {
   }
   const ek = warm ? 'none' : effortKind(S)
   v.w = Number(set.w) || 0
-  v.ws = weightIncrement(cfg, S.unit)
+  v.ws = watchStep(cfg, S.unit)
   v.r = Number(set.r) || 0
   v.rs = sd ? 1 : repStep(cfg)   // one side counts its own reps
   v.ek = ek

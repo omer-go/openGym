@@ -7,7 +7,7 @@
 // The workouts here are made up. To replay your own: export the app state to a file (never into
 // the repo) and run  OPENGYM_REPLAY=/path/state.json npx vitest run src/lib/watch-replay.test.js
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { compareDone, sessionOf, stepsOf } from './watch-replay.js'
 import { setKey, sideKey, watchCanLog, writeLog, tickLog } from './watch-link.js'
 import { EFFORT } from './history.js'
@@ -50,6 +50,7 @@ vi.mock('../store/useUI.js', () => ({
   }
 }))
 
+let runs = 0
 const settle = async () => { for (let k = 0; k < 6; k++) await new Promise(r => setTimeout(r, 0)) }
 
 /**
@@ -67,6 +68,7 @@ async function replay(S0, w) {
   }
   t.sent = []
   t.timer = null
+  t.hear = null   // the last workout's link is stopped: wait for this one's
   vi.resetModules()
   let finished = false
   const stop = (await import('./watch-bridge.js')).startWatchLink({
@@ -77,11 +79,12 @@ async function replay(S0, w) {
   await settle()
 
   let clock = 1e6
+  const run = 'r' + (++runs)   // the phone remembers ids it has handled: none may come twice
   let ids = 0
   const toPhone = []
   const box = createOutbox({
     send: m => { toPhone.push(m); return true },
-    save: () => true, buzz: () => {}, now: () => clock, id: () => 'w' + (++ids)
+    save: () => true, buzz: () => {}, now: () => clock, id: () => run + '-' + (++ids)
   }, '')
   // Each message both ways until both are quiet. The secret is Java's to add.
   const flow = async () => {
@@ -119,6 +122,7 @@ async function replay(S0, w) {
     }
     const step = { ...saved, i: alive[saved.idx].indexOf(saved.i) }
     const savedE = w.entries[step.idx]
+    if (!A().entries[step.idx].sets[step.i]) { fail('row ' + step.i + ' of ' + A().entries[step.idx].sets.length + ' missing'); continue }
     if (!watchCanLog(A().entries[step.idx], step.i)) {
       // The phone's own: ticked there, as its row's tick would.
       phone++
@@ -282,7 +286,8 @@ describe.skipIf(!FILE)('watch replay of your saved workouts', () => {
       const r = await replay(S0, w)
       report.push({ w: new Date(n(w.start)).toISOString().slice(0, 10), sets: stepsOf(w, S0.effort || 'rir').length, logged: r.logged, phone: r.phone, fails: r.fails.map(f => [f.idx, f.i, f.sd, f.why]), diffs: r.diffs })
     }
-    console.info(JSON.stringify(report, null, 1))
+    // Next to the state file, as private as it is.
+    writeFileSync(FILE + '.report.json', JSON.stringify(report, null, 1), { mode: 0o600 })
     expect(report.filter(x => x.fails.length || x.diffs.length)).toEqual([])
   }, 600000)
 })

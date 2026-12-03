@@ -19,6 +19,14 @@ describe('watchState', () => {
   it('shows the current set', () => {
     expect(watchState(one())).toMatchObject({ a: 1, s: 's1|0|c_a|0|2', n: [1, 2], p: [1, 1], w: 60, ws: 2.5, r: 8, rs: 1, ek: 'rir', e: null, u: 'kg' })
   })
+  it('steps the weight by the exercise\'s own step, but never more than 5 lb or 2.5 kg', () => {
+    const S = one(); S.active.entries[0].target.inc = 10
+    expect(watchState(S).ws).toBe(2.5)
+    S.unit = 'lb'
+    expect(watchState(S).ws).toBe(5)
+    S.active.entries[0].target.inc = 2.5
+    expect(watchState(S).ws).toBe(2.5)
+  })
   it('counts warm-ups apart and asks no rating for them', () => {
     const S = state([entry([row({ phase: 'warmup' }), row(), row()])])
     expect(watchState(S)).toMatchObject({ wu: 1, n: [1, 1], ek: 'none' })
