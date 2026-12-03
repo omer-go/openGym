@@ -54,11 +54,16 @@ export function createPics(io) {
     io.save(JSON.stringify(kept))
   }
 
-  /** Asks for the first how-to of `want` not here yet, unless one is on its way. k: the secret. */
+  /**
+   * Asks for the first how-to of `want` not here yet, unless it is on its way already. One on its
+   * way that is no longer wanted gives way (the phone stops sending it once asked for another);
+   * with nothing wanted, it goes on. k: the secret.
+   */
   pics.want = (want, k) => {
     if (!k) return
     const now = io.now()
-    if (asked && now - asked.at < WAIT_MS) return
+    const first = want.find(n => n && !pics.has(n) && !none[n])
+    if (asked && now - asked.at < WAIT_MS && (!first || first === asked.n)) return
     asked = null
     up = null
     for (const n of want) {

@@ -129,8 +129,10 @@ it there (also a skip of the only set left), `bad` values. A skip removes any se
 ## Exercise how-tos
 
 The watch shows each exercise's how-to, the same animation as in the app, as a short loop of
-frames. It asks for the one of the exercise it shows (and then the next ones) with `pic`, one at a
-time. The phone answers `{"t":"pi", n, z, f, d, s}`: the name, the size in bytes (`z` 0: there is
+frames. It asks with `pic` for the one on screen only, or during a rest the one of the set to
+come, and never while a set waits for the phone: the pieces share the Bluetooth link with the
+workout, and Gadgetbridge sends in turn. For the same reason the phone stops sending pieces for
+1.5 s whenever the workout has something to say, and drops a how-to the watch no longer wants. The phone answers `{"t":"pi", n, z, f, d, s}`: the name, the size in bytes (`z` 0: there is
 none, and it is not asked for again), the size of each frame, how long each shows in milliseconds,
 and how wide a frame is. Then the frames themselves, one after the other, in binary pieces: `D`,
 where the piece goes (u32 little endian), then up to 3,000 bytes. `WatchLinkPlugin.sendBytes`

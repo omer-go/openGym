@@ -142,6 +142,38 @@ describe('watch bridge', () => {
       await tell({ t: 'old' })
       expect(t.sent.at(-1)).toMatchObject({ t: 'ol', o: [{ s: 's1|0|c_a|0|2', w: 62.5, r: 7, e: 2 }] })
     })
+    describe('how-tos', () => {
+      afterEach(() => vi.doUnmock('./watch-pics.js'))
+      const withHowTo = async () => {
+        vi.doMock('./watch-pics.js', async orig => ({
+          ...(await orig()),
+          picOf: n => ({ id: n, figure: 'male' }),
+          howToBytes: async () => ({ bytes: new Uint8Array(12000), f: [6000, 6000], d: [500, 500], size: 180 })
+        }))
+        await boot()
+      }
+      const heads = () => t.sent.filter(m => m.t === 'pi').map(m => m.n)
+      it('stops its pieces while the workout has something to say', async () => {
+        await withHowTo()
+        await tell({ t: 'pic', n: 'hA' })
+        await tell({ t: 'hi' })
+        const early = t.bytes.length
+        await new Promise(r => setTimeout(r, 600))
+        expect(t.bytes.length).toBe(early)
+        expect(early).toBeLessThan(4)
+        await vi.waitFor(() => expect(t.bytes.length).toBe(4), { timeout: 3000 })
+      }, 6000)
+      it('drops a how-to the watch no longer wants for the one it asks for', async () => {
+        await withHowTo()
+        await tell({ t: 'pic', n: 'hA' })
+        await tell({ t: 'pic', n: 'hB' })
+        // Booting sent the workout, so the pieces wait a moment first.
+        await vi.waitFor(() => expect(heads().at(-1)).toBe('hB'), { timeout: 3000 })
+        await vi.waitFor(() => expect(t.bytes.length).toBeGreaterThanOrEqual(4), { timeout: 3000 })
+        await new Promise(r => setTimeout(r, 300))
+        expect(t.bytes.length).toBeLessThan(8)
+      }, 8000)
+    })
     it('says there is no picture of an exercise it does not have', async () => {
       await tell({ t: 'pic', n: 'h1029m' })
       expect(t.sent.at(-1)).toEqual({ t: 'pi', n: 'h1029m', z: 0 })

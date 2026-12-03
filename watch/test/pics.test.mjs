@@ -80,3 +80,17 @@ test('keeps 12, dropping the oldest with all its frames, and remembers them', ()
   // A list from before frames: nothing kept, nothing broken.
   assert.equal(rig('["a.png"]').pics.has('a.png'), false)
 })
+
+test('a how-to on its way gives way to another wanted, and goes on when none is', () => {
+  const r = rig()
+  r.pics.want(['a'], 'K')
+  r.pics.onStart({ t: 'pi', n: 'a', z: 4 })
+  r.pics.onPiece(piece(0, [1, 2]))
+  r.pics.want([], 'K')
+  assert.equal(r.sent.length, 1)
+  assert.equal(r.pics.progress('a'), 0.5)
+  r.pics.want(['b'], 'K')
+  assert.deepEqual(r.sent.at(-1), { t: 'pic', k: 'K', n: 'b' })
+  assert.equal(r.pics.progress('a'), null)
+  assert.equal(r.pics.onPiece(piece(2, [3, 4])), null)   // a's last piece, too late
+})

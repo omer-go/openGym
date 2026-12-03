@@ -41,6 +41,7 @@ let moves = null
 // A message that is not the state: the older sets, a picture's start. Java adds the secret.
 async function sendOther(msg) {
   if (!enabled) return
+  if (msg.t !== 'pi') quiet()
   const p = await plugin()
   const out = JSON.stringify(msg)
   sentLog.push([Date.now(), out])
@@ -59,6 +60,7 @@ async function send(extra) {
   const json = JSON.stringify([st, rt && { ...rt, l: 0 }])
   if (!extra && json === lastSent) return
   lastSent = json   // before the wait: a second call in it would send the same again
+  quiet()
   const p = await plugin()
   const out = JSON.stringify({ ...st, ...(rt ? { rt } : {}), ...extra })
   sentLog.push([Date.now(), out])
@@ -189,29 +191,54 @@ function onOlder() {
   return sendOther({ t: 'ol', o })
 }
 
-// A picture the watch asks for, by its name: its start, then its pieces. One at a time; the watch
-// asks again for one that did not all arrive.
+// A how-to the watch asks for, by its name: its start, then its pieces, one how-to at a time; the
+// watch asks again for one that did not all arrive. Its pieces share the Bluetooth link with the
+// workout, and Gadgetbridge sends in turn: a set sent behind 15 pieces waits for all of them, and
+// so does the watch's next message. So the pieces stop for a while whenever the workout has
+// something to say, and a how-to the watch no longer wants is dropped.
+const QUIET_MS = 1500
+const PIECE_GAP_MS = 60
+let quietUntil = 0
+const quiet = () => { quietUntil = Date.now() + QUIET_MS }
+const sleep = ms => new Promise(r => setTimeout(r, ms))
+let picWanted = null     // the name the watch asked for last
 let picBusy = false
 async function onPicture(msg) {
-  const S = useStore.getState().S
-  const A = liveSession(S)
-  if (picBusy || !A || typeof msg.n !== 'string') return
-  const pic = picOf(msg.n, A.entries.map(e => e.id))
-  if (!pic) return sendOther({ t: 'pi', n: msg.n, z: 0 })
+  if (typeof msg.n !== 'string') return
+  picWanted = msg.n
+  if (picBusy) return     // the loop below takes it once the one on its way stops
   picBusy = true
   try {
+    while (picWanted) {
+      const n = picWanted
+      picWanted = null
+      await sendPicture(n)
+    }
+  } finally { picBusy = false }
+}
+async function sendPicture(n) {
+  const A = liveSession(useStore.getState().S)
+  if (!A) return
+  const pic = picOf(n, A.entries.map(e => e.id))
+  if (!pic) return sendOther({ t: 'pi', n, z: 0 })
+  try {
     const h = await howToBytes(pic.id, pic.figure)
-    if (!h) return sendOther({ t: 'pi', n: msg.n, z: 0 })
-    await sendOther({ t: 'pi', n: msg.n, z: h.bytes.length, f: h.f, d: h.d, s: h.size })
+    if (!h) return sendOther({ t: 'pi', n, z: 0 })
+    if (picWanted) return
+    await sendOther({ t: 'pi', n, z: h.bytes.length, f: h.f, d: h.d, s: h.size })
     const p = await plugin()
     for (const piece of pieces(h.bytes)) {
+      while (Date.now() < quietUntil) await sleep(200)
+      if (picWanted) return   // the watch has moved on
       await p?.link.sendBytes({ b64: toBase64(piece) })
-      await new Promise(r => setTimeout(r, 40))
+      await sleep(PIECE_GAP_MS)
     }
-  } catch { /* the watch asks again */ } finally { picBusy = false }
+  } catch { /* the watch asks again */ }
 }
 
 function onMessage(msg) {
+  // The watch is saying something: its answer goes before any more of a how-to.
+  if (msg?.t !== 'pic' && msg?.t !== 'dbg') quiet()
   // The watch app is open: the notice has done its work, also when this send sees the start.
   if (msg?.t === 'hi') chain = chain.then(() => send({})).then(() => nudgeWatch(false)).catch(() => {})
   else if (['log', 'fix', 'undo', 'skip', ...MOVES].includes(msg?.t)) chain = chain.then(() => onSet(msg)).catch(() => {})

@@ -790,13 +790,16 @@ function gesture(g) {
 }
 
 // The pictures to have, the current exercise's first, then the ones after it.
+// Only the how-to looked at, or during a rest the one of the set to come: they share the Bluetooth
+// link with the sets, and asking for every exercise's ahead kept the link busy for half a minute,
+// with the sets waiting behind. Nothing while a set waits for the phone.
 function wantPics() {
   const st = box.st
-  if (!pics || !st || !st.ls) return
-  const at = st.a === 1 ? st.p[0] - 1 : 0
-  const order = st.ls.slice(at).concat(st.ls.slice(0, at)).map(x => x[6])
-  if (view === 'pic' && st.ls[picI]) order.unshift(st.ls[picI][6])
-  pics.want(order, box.key())
+  if (!pics || !st || !st.ls || box.pending) return
+  const want = []
+  if (view === 'pic' && st.ls[picI]) want.push(st.ls[picI][6])
+  else if (st.a === 1 && box.restLeft() !== null && st.ls[st.p[0] - 1]) want.push(st.ls[st.p[0] - 1][6])
+  pics.want(want, box.key())
 }
 
 Page({
