@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { EXIDX } from './exercises.js'
-import { checkLog, checkRest, checkSet, currentSet, doneOf, restState, setKey, sideKey, skipWarm, tickLog, undoLog, watchState, writeFix, writeLog } from './watch-link.js'
+import { checkLog, checkRest, checkSet, currentSet, doneOf, nudgeFor, restState, setKey, sideKey, skipWarm, tickLog, undoLog, watchState, writeFix, writeLog } from './watch-link.js'
 
 const row = (x = {}) => ({ w: 60, r: 8, done: false, ...x })
 const entry = (sets, x = {}) => ({ id: 'c_a', target: { mode: 'reps', sets: sets.length, reps: 8, weight: 60, bodyweight: false, inc: 2.5 }, sets, ...x })
@@ -371,5 +371,21 @@ describe('timed holds', () => {
       writeLog(S, checkSet(S, msg(S, 0, { r: 40 })))
       expect(S.active.entries[0].sets[1].sec).toBe(20)
     })
+  })
+})
+
+describe('the notice to open the watch app', () => {
+  it('shows when a workout starts and hides when it ends', () => {
+    expect(nudgeFor(0, 1)).toBe('show')
+    expect(nudgeFor(0, 2)).toBe('show')
+    expect(nudgeFor(1, 0)).toBe('hide')
+    expect(nudgeFor(2, 0)).toBe('hide')
+  })
+  it('says nothing while the workout goes on, or on the first look', () => {
+    expect(nudgeFor(1, 2)).toBe(null)
+    expect(nudgeFor(2, 1)).toBe(null)
+    expect(nudgeFor(0, 0)).toBe(null)
+    expect(nudgeFor(null, 1)).toBe(null)
+    expect(nudgeFor(null, 0)).toBe(null)
   })
 })

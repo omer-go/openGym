@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const t = vi.hoisted(() => ({ S: null, flush: true, sent: [], hear: null, failSend: false, timer: null, added: [], skipped: 0, resumed: 0, ui: null, gate: null, work: null, rests: [] }))
+const t = vi.hoisted(() => ({ nudges: [], sub: null, S: null, flush: true, sent: [], hear: null, failSend: false, timer: null, added: [], skipped: 0, resumed: 0, ui: null, gate: null, work: null, rests: [] }))
 vi.mock('./mobile.js', () => ({ MOBILE: true, isAndroid: async () => true, onAppActive: () => {} }))
 vi.mock('@capacitor/core', () => ({
   registerPlugin: () => ({
     config: async () => ({ enabled: true }),
+    nudge: async n => { t.nudges.push(n) },
     send: async ({ json }) => { await t.gate; if (t.failSend) throw new Error('no link'); t.sent.push(JSON.parse(json)) },
     addListener: async (_, fn) => { t.hear = fn; return { remove() {} } }
   })
@@ -16,7 +17,7 @@ vi.mock('../store/useStore.js', () => {
     update(fn) { const S = structuredClone(t.S); fn(S); t.S = S },
     flushMirror: async () => t.flush
   }
-  return { useStore: { getState: () => api, subscribe: () => () => {} } }
+  return { useStore: { getState: () => api, subscribe: fn => { t.sub = fn; return () => {} } } }
 })
 vi.mock('../store/useUI.js', () => ({
   useUI: {
@@ -49,7 +50,7 @@ describe('watch bridge', () => {
   beforeEach(async () => {
     const kept = {}
     vi.stubGlobal('localStorage', { getItem: k => kept[k] ?? null, setItem: (k, v) => { kept[k] = String(v) } })
-    Object.assign(t, { work: null, rests: [], timer: null, added: [], skipped: 0, resumed: 0, flush: true, failSend: false, hear: null })
+    Object.assign(t, { nudges: [], work: null, rests: [], timer: null, added: [], skipped: 0, resumed: 0, flush: true, failSend: false, hear: null })
     const set = () => ({ w: 60, r: 8, done: false })
     t.S = { unit: 'kg', effort: 'rir', restSec: 90, workouts: [], active: { id: 's1', start: 1, cur: 0, entries: [
       { id: 'c_a', target: { mode: 'reps', sets: 2, reps: 8, weight: 60, inc: 2.5 }, sets: [set(), set()] }
@@ -234,4 +235,38 @@ describe('watch bridge', () => {
       expect(answers().map(a => !!a.rt)).toEqual([false, true])
     })
   })
+  it('asks to open the watch app when a workout starts, and takes it back once the watch is open', async () => {
+    const was = t.S
+    t.S = { ...was, active: null }
+    t.sub({ S: t.S, ready: true }, { S: was, ready: true })
+    await new Promise(r => setTimeout(r, 300))
+    // The workout running at start was not news, but its end takes back a notice that a page
+    // reloaded since may have posted.
+    expect(t.nudges).toEqual([{}])
+    t.nudges = []
+    t.S = was
+    t.sub({ S: t.S, ready: true }, { S: { ...was, active: null }, ready: true })
+    await new Promise(r => setTimeout(r, 300))
+    expect(t.nudges).toEqual([{ title: 'Workout started', text: 'Open openGym on the watch' }])
+    await tell({ t: 'hi' })
+    expect(t.nudges.at(-1)).toEqual({})
+    await tell({ t: 'hi' })
+    expect(t.nudges).toHaveLength(3)
+    expect(t.nudges.at(-1)).toEqual({})
+  })
+  it('takes the notice back when the workout ends before the watch opens', async () => {
+    const was = t.S
+    t.S = { ...was, active: null }
+    await tell({ t: 'hi' })
+    t.nudges = []
+    t.S = was
+    t.sub({ S: t.S, ready: true }, { S: { ...was, active: null }, ready: true })
+    await new Promise(r => setTimeout(r, 300))
+    expect(t.nudges).toHaveLength(1)
+    t.S = { ...was, active: null }
+    t.sub({ S: t.S, ready: true }, { S: was, ready: true })
+    await new Promise(r => setTimeout(r, 300))
+    expect(t.nudges).toEqual([{ title: 'Workout started', text: 'Open openGym on the watch' }, {}])
+  })
+
 })

@@ -178,6 +178,13 @@ function lastTime(S, e, ek, n, sd, tm) {
 }
 
 /**
+ * The phone's "open it on the watch" notice, as the watch state's `a` goes from `was` to `a`:
+ * 'show' when a workout starts, 'hide' when it ends. Nothing on the first look (`was` null): a
+ * workout already running when the app starts is not news, the user has seen it before.
+ */
+export const nudgeFor = (was, a) => was == null ? null : !was && a ? 'show' : was && !a ? 'hide' : null
+
+/**
  * The running rest as the watch gets it, or null. The id names the rest and its end, so a command
  * for it that comes twice no longer matches the second time. l is the time left when this is sent.
  */

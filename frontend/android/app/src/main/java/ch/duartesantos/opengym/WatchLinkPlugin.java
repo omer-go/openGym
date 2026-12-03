@@ -1,13 +1,19 @@
 package ch.duartesantos.opengym;
 
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.util.Base64;
 import android.view.View;
 import android.webkit.WebView;
@@ -30,6 +36,8 @@ import org.json.JSONObject;
 @CapacitorPlugin(name = "WatchLink")
 public class WatchLinkPlugin extends Plugin {
     private static final String PREFS = "watch_link";
+    private static final String CHANNEL_ID = "watch";
+    private static final int NUDGE_ID = 43;
     private static WatchLinkPlugin instance;
     private static final List<BroadcastReceiver.PendingResult> held = new ArrayList<>();
     private static final Handler main = new Handler(Looper.getMainLooper());
@@ -174,5 +182,73 @@ public class WatchLinkPlugin extends Plugin {
         } finally {
             releaseAll();
         }
+    }
+
+    /**
+     * The watch cannot be told to open its app, so when a workout starts the page posts this and
+     * Gadgetbridge passes it on to the watch. Without a title it takes the notice back.
+     *
+     * Gadgetbridge leaves out what is posted while the screen is on (unless told otherwise), and a
+     * workout is started with the phone in the hand, so then it waits for the screen to go off.
+     */
+    @PluginMethod
+    public void nudge(PluginCall call) {
+        Context c = getContext();
+        NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+        String title = call.getString("title", "");
+        dropWaiting(c);
+        if (title == null || title.isEmpty() || !enabled(c)) {
+            nm.cancel(NUDGE_ID);
+            call.resolve();
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL_ID) == null) {
+            NotificationChannel channel = new NotificationChannel(CHANNEL_ID,
+                    c.getString(R.string.watch_channel_name), NotificationManager.IMPORTANCE_DEFAULT);
+            channel.setDescription(c.getString(R.string.watch_channel_desc));
+            // The watch buzzes for it; the phone in the hand need not.
+            channel.setSound(null, null);
+            channel.enableVibration(false);
+            nm.createNotificationChannel(channel);
+        }
+        Intent open = new Intent(c, MainActivity.class).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP
+                | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+        Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(c, CHANNEL_ID) : new Notification.Builder(c);
+        b.setSmallIcon(R.drawable.ic_stat_dumbbell).setContentTitle(title)
+                .setContentText(call.getString("text", "")).setAutoCancel(true)
+                .setContentIntent(PendingIntent.getActivity(c, NUDGE_ID, open, PendingIntent.FLAG_IMMUTABLE));
+        Notification n = b.build();
+        PowerManager pm = (PowerManager) c.getSystemService(Context.POWER_SERVICE);
+        if (pm != null && pm.isInteractive()) {
+            Context app = c.getApplicationContext();
+            waiting = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context ctx, Intent intent) {
+                    dropWaiting(app);
+                    try { nm.notify(NUDGE_ID, n); } catch (Exception ignored) { }
+                }
+            };
+            IntentFilter off = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+            if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(waiting, off, Context.RECEIVER_NOT_EXPORTED);
+            else app.registerReceiver(waiting, off);
+            call.resolve();
+            return;
+        }
+        try {
+            nm.notify(NUDGE_ID, n);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("no notification");
+        }
+    }
+
+    /** A notice still waiting for the screen to go off. */
+    private static BroadcastReceiver waiting;
+
+    private static void dropWaiting(Context c) {
+        if (waiting == null) return;
+        try { c.getApplicationContext().unregisterReceiver(waiting); } catch (Exception ignored) { }
+        waiting = null;
     }
 }

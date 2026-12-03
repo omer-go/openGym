@@ -7,5 +7,7 @@
     <string name="rest_countdown_channel_name">Rest countdown</string>
     <string name="rest_channel_name">Rest timer</string>
     <string name="rest_quiet_channel_name">Rest timer, without vibration</string>
+    <string name="watch_channel_name">Watch</string>
+    <string name="watch_channel_desc">When a workout starts, a reminder to open openGym on the watch. Gadgetbridge passes it on to the watch.</string>
     <string name="rest_channel_desc">Rest between sets, in the notification shade. The lock screen shows it only when notifications are allowed there.</string>
 </resources>

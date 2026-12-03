@@ -13,6 +13,17 @@ Built for the Amazfit Bip 6 (390×450).
   ([pull request 7290](https://codeberg.org/Freeyourgadget/Gadgetbridge/pulls/7290)), connected to
   the watch, and "Allow watch app messages" on in its Intent API settings.
 - openGym for Android, with the watch turned on in Settings and its Bluetooth address filled in.
+- For the buzz when a workout starts (below): Gadgetbridge with notification access, and openGym's
+  notifications allowed.
+
+## The buzz when a workout starts
+
+The phone cannot open an app on the watch. When a workout starts on the phone, openGym posts a
+notice, "Workout started / Open openGym on the watch", that Gadgetbridge passes on to the watch.
+Gadgetbridge drops notices posted while the phone's screen is on, so the notice waits until the
+screen goes off: the watch buzzes once the phone is locked and put away. It is taken back, posted or
+still waiting, when the watch app opens (its `hi`), when the workout ends, and when the watch is
+turned off in Settings.
 
 ## Layout
 

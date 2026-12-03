@@ -3,7 +3,8 @@
 import { useStore } from '../store/useStore.js'
 import { useUI } from '../store/useUI.js'
 import { MOBILE, isAndroid, onAppActive } from './mobile.js'
-import { checkRest, checkSet, doneOf, restState, setKey, skipWarm, tickLog, undoLog, watchState, writeFix, writeLog } from './watch-link.js'
+import { t } from './i18n-core.js'
+import { checkRest, checkSet, doneOf, nudgeFor, restState, setKey, skipWarm, tickLog, undoLog, watchState, writeFix, writeLog } from './watch-link.js'
 
 let pluginP = null
 // In an object: the plugin proxy answers any property, `then` too, and would be awaited forever.
@@ -27,6 +28,7 @@ export const setWatchLogger = fn => { logger = fn; return () => { if (logger ===
 
 let enabled = false
 let lastSent = null
+let lastA = null      // the watch state's a, for the notice to open the watch app
 let timer = null
 let chain = Promise.resolve()
 const unsaved = new Set()   // ticked in this run, but not yet known to be on the disk
@@ -34,6 +36,9 @@ const unsaved = new Set()   // ticked in this run, but not yet known to be on th
 async function send(extra) {
   if (!enabled || !useStore.getState().ready) return
   const st = watchState(useStore.getState().S)
+  const nudge = nudgeFor(lastA, st.a)
+  lastA = st.a
+  if (nudge) nudgeWatch(nudge === 'show')
   const rt = st.a ? restState(useUI.getState().timer) : null
   // The time left is not news: the watch counts down by itself.
   const json = JSON.stringify([st, rt && { ...rt, l: 0 }])
@@ -133,9 +138,20 @@ function onRest(msg) {
 }
 
 function onMessage(msg) {
-  if (msg?.t === 'hi') chain = chain.then(() => send({})).catch(() => {})
+  // The watch app is open: the notice has done its work, also when this send sees the start.
+  if (msg?.t === 'hi') chain = chain.then(() => send({})).then(() => nudgeWatch(false)).catch(() => {})
   else if (['log', 'fix', 'undo', 'skip'].includes(msg?.t)) chain = chain.then(() => onSet(msg)).catch(() => {})
   else if (msg?.t === 'rest') chain = chain.then(() => onRest(msg)).catch(() => {})
+}
+
+// The watch cannot be told to open the app, so a workout started on the phone posts a notice that
+// Gadgetbridge passes on to the watch. Gone once the watch asks for the state or the workout ends.
+// Taking it back is asked for each time, posted or not: the page may have been reloaded since.
+async function nudgeWatch(show) {
+  const p = await plugin()
+  try {
+    await p?.link.nudge(show ? { title: t('Workout started'), text: t('Open openGym on the watch') } : {})
+  } catch { /* an older app, or notifications off */ }
 }
 
 /** Runs the link for as long as the app does. Returns its stop. */
@@ -173,6 +189,8 @@ export async function setWatchConfig(patch) {
   const c = await (await plugin()).link.setConfig(patch)
   enabled = !!c.enabled
   lastSent = null
+  lastA = null
+  if (!enabled) nudgeWatch(false)
   send({})
   return c
 }
