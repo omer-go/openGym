@@ -57,7 +57,11 @@ function onData(index, data, size) {
 
 let vibrator = null
 
+// --dev builds tell the phone what they do; it shows in the phone's logcat.
+const report = ev => { if (DEV && box) box.dbg(ev) }
+
 function buzz(kind) {
+  report({ buzz: kind })
   try {
     if (!vibrator) vibrator = new Vibrator()
     vibrator.start({ mode: kind === 'end' ? VIBRATOR_SCENE_DURATION_LONG : VIBRATOR_SCENE_SHORT_STRONG })
@@ -74,6 +78,7 @@ function keepOn() {
   const want = paused ? 'p' : now
   if (want === keptFor) return
   keptFor = want
+  report({ screen: want === '' ? 'normal' : want === 'p' ? 'paused rest' : 'on', ms: left === null ? null : Math.round(left) })
   try { display.setPageBrightTime({ brightTime: left === null || paused ? 60000 : Math.max(60000, Math.round(left) + 15000) }) } catch (e) { /* off sooner */ }
   const call = (name, o) => { try { if (display[name]) display[name](o) } catch (e) { /* off sooner */ } }
   if (left === null || paused) {
@@ -108,6 +113,7 @@ let viewFor = null  // the set a sub-screen was opened for
 let ring = null
 
 function press(name) {
+  report({ press: name, found: !!actions[name] })
   if (actions[name]) { actions[name](); draw() }
 }
 
@@ -490,6 +496,7 @@ Page({
       now: () => Date.now(),
       id: () => Date.now().toString(36) + '-' + Math.floor(Math.random() * 1e9).toString(36)
     }, readFile())
+    report({ page: 'open' })
     draw()
     ble.createConnect(onData)
     ble.addListener(up => {
@@ -504,9 +511,11 @@ Page({
     })
   },
   onResume() {
+    report({ page: 'resume' })
     if (box) box.hello()
   },
   onDestroy() {
+    report({ page: 'close' })
     if (timer) stopTimer(timer)
     try { if (vibrator) vibrator.stop() } catch (e) { /* nothing to stop */ }
     if (sidePort) transmit(closeFrame(sidePort))

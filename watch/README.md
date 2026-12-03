@@ -141,6 +141,31 @@ when its side changed. Installing either closes it: open openGym on the phone (t
 kept) and the app on the watch again. Then drive the watch with `watch.py act` and look with
 `watch.py shot`; `adb logcat` shows the phone's notifications. Install the release build last.
 
+## Testing without the watch, or someone's phone
+
+`tools/phone.mjs` drives a debug build of the phone app from the computer, over adb and the
+WebView's DevTools, without touching its screen (Node 22 or newer):
+
+    OPENGYM_SERIAL=emulator-5580 node watch/tools/phone.mjs link      # the watch link on, a made-up address
+    OPENGYM_SERIAL=emulator-5580 node watch/tools/phone.mjs start r1  # a workout from routine r1
+    OPENGYM_SERIAL=emulator-5580 node watch/tools/phone.mjs watch '{"t":"log","id":"t1","s":"…","w":62.5,"r":5,"e":null,"ek":"none"}'
+    OPENGYM_SERIAL=emulator-5580 node watch/tools/phone.mjs sent 5    # what went to the watch
+
+`watch` hands the page a message as if it came from the watch, past the secret, and prints what
+was sent back. Anything that changes the workout or takes the screen (`start`, `discard`, `open`,
+`link`, any `watch` but `hi`) runs on an emulator only; on a real phone only `sent`, `active`,
+`events`, `eval` and `watch {"t":"hi"}` do. The hooks live in `globalThis.openGymDebug`
+(`frontend/src/main.jsx`); a release build's WebView cannot be inspected, so they are out of reach
+there.
+
+`events` follows the phone's log. A `--dev` watch build reports what it does, once the phone has
+given it the key: `{"t":"dbg", ev}` with a buzz, the screen kept on, a button pressed, the page
+opened, resumed or closed. The phone writes them to the log as `[watch] …`.
+
+An emulator for it: an Android 13+ image, then `adb install -r` the debug APK, and allow its
+notifications (`adb shell pm grant ch.duartesantos.opengym.test android.permission.POST_NOTIFICATIONS`),
+or the start notice is never posted.
+
 ## Timed holds
 
 A hold (a plank, a side plank) runs on the watch: **Start** counts down from the seconds shown,

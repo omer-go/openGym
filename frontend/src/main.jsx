@@ -22,6 +22,18 @@ startMediaSync(useStore)
 // this keeps the focused field above it. Idle everywhere else.
 startNativeKeyboard()
 
+// For watch/tools/phone.mjs, which drives the app over adb and the WebView's DevTools: the stores,
+// starting and dropping a workout, and the watch link. Only page code and adb can reach it.
+if (MOBILE) {
+  Promise.all([import('./lib/watch-bridge.js'), import('./sheets.jsx'), import('./store/useUI.js')]).then(([w, sh, ui]) => {
+    globalThis.openGymDebug = {
+      useStore, useUI: ui.useUI, beginWorkout: sh.beginWorkout,
+      discard: () => { useStore.getState().update(s => { s.active = null }); ui.useUI.getState().stopRest(); ui.useUI.getState().stopWork?.() },
+      injectWatch: w.injectWatch, watchSent: w.watchSent, setWatchConfig: w.setWatchConfig
+    }
+  }).catch(() => {})
+}
+
 // Not in the mobile build: the native shell already serves everything from disk.
 if (!MOBILE && 'serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(() => {})

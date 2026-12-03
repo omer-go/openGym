@@ -506,3 +506,17 @@ test('seconds step by 5, from 5 to an hour, in Fix too', () => {
   r.box.sendFix()
   assert.deepEqual(statusOf(r.box), ['Fixing 0:45…', 'wait'])
 })
+
+test('a --dev report waits for the key, then goes out once, without asking for an answer', () => {
+  const r = rig()
+  r.box.dbg({ page: 'open' })
+  assert.deepEqual(r.sent.filter(m => m.t === 'dbg'), [])
+  r.box.onMessage(ST)
+  r.box.dbg({ buzz: 'end' })
+  assert.deepEqual(r.sent.filter(m => m.t === 'dbg'), [
+    { t: 'dbg', k: 'K', ev: { at: 1000, page: 'open' } },
+    { t: 'dbg', k: 'K', ev: { at: 1000, buzz: 'end' } }
+  ])
+  r.wait(60000)
+  assert.equal(r.sent.filter(m => m.t === 'dbg').length, 2)
+})

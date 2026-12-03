@@ -198,11 +198,22 @@ export function createOutbox(io, saved) {
     else ask({ t: 'hi' })
   }
 
+  // --dev builds only: what the watch did, for the phone's log. Kept until the key is known, at
+  // most 10, and never repeated: a lost one is lost.
+  const dbgs = []
+  const sendDbgs = () => { while (k && dbgs.length && io.send({ t: 'dbg', k: k, ev: dbgs[0] })) dbgs.shift() }
+  box.dbg = ev => {
+    dbgs.push(Object.assign({ at: io.now() }, ev))
+    if (dbgs.length > 10) dbgs.shift()
+    sendDbgs()
+  }
+
   box.onMessage = msg => {
     if (!msg || msg.t !== 'st' || (msg.a !== 0 && msg.a !== 1 && msg.a !== 2)) return
     const p = box.pending
     const newKey = typeof msg.k === 'string' && msg.k !== k
     if (newKey) k = msg.k
+    sendDbgs()
     waiting = 0
     box.quiet = false
     if (p && msg.ack === p.id) {

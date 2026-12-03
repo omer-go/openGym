@@ -32,6 +32,7 @@ let lastA = null      // the watch state's a, for the notice to open the watch a
 let timer = null
 let chain = Promise.resolve()
 const unsaved = new Set()   // ticked in this run, but not yet known to be on the disk
+const sentLog = []          // the last messages sent, for watch/tools/phone.mjs (no secret: Java adds it)
 
 async function send(extra) {
   if (!enabled || !useStore.getState().ready) return
@@ -45,8 +46,11 @@ async function send(extra) {
   if (!extra && json === lastSent) return
   lastSent = json   // before the wait: a second call in it would send the same again
   const p = await plugin()
+  const out = JSON.stringify({ ...st, ...(rt ? { rt } : {}), ...extra })
+  sentLog.push([Date.now(), out])
+  if (sentLog.length > 20) sentLog.shift()
   try {
-    await p?.link.send({ json: JSON.stringify({ ...st, ...(rt ? { rt } : {}), ...extra }) })
+    await p?.link.send({ json: out })
   } catch { lastSent = null }
 }
 
@@ -142,7 +146,13 @@ function onMessage(msg) {
   if (msg?.t === 'hi') chain = chain.then(() => send({})).then(() => nudgeWatch(false)).catch(() => {})
   else if (['log', 'fix', 'undo', 'skip'].includes(msg?.t)) chain = chain.then(() => onSet(msg)).catch(() => {})
   else if (msg?.t === 'rest') chain = chain.then(() => onRest(msg)).catch(() => {})
+  // A --dev watch build says what it does (buzz, screen kept on, page shown); logcat shows it.
+  else if (msg?.t === 'dbg') console.info('[watch] ' + JSON.stringify(msg.ev))
 }
+
+/** For watch/tools/phone.mjs: a message as if from the watch (past the secret), and what went out. */
+export const injectWatch = msg => { onMessage(msg); return chain }
+export const watchSent = () => sentLog.slice()
 
 // The watch cannot be told to open the app, so a workout started on the phone posts a notice that
 // Gadgetbridge passes on to the watch. Gone once the watch asks for the state or the workout ends.
