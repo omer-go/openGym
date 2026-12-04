@@ -87,6 +87,11 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Shows how long is left in the rest between sets." />
         </service>
+        <!-- Health hub upload (HubUploader): a periodic job, off until a hub is set. -->
+        <service
+            android:name=".HubJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
     </application>
 
     <!-- Permissions -->
@@ -113,10 +118,24 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- Taking a photo or video of an exercise you add yourself. -->
     <uses-permission android:name="android.permission.CAMERA" />
-    <!-- Health Connect (#200): write-only, asked for only when the user turns it on in Settings.
-         openGym writes finished workouts and weigh-ins and reads nothing back. -->
+    <!-- Health Connect (#200): asked for only when the user turns it on in Settings. openGym
+         writes finished workouts and weigh-ins; it reads only for the health hub upload below. -->
     <uses-permission android:name="android.permission.health.WRITE_EXERCISE" />
     <uses-permission android:name="android.permission.health.WRITE_WEIGHT" />
+    <!-- Health hub upload (HubUploader): reads the weigh-ins other apps (a smart scale's) left in
+         Health Connect, to send them to the owner's own hub. Asked for only when the hub is set
+         up. The background one lets the periodic job read while the app is closed. -->
+    <uses-permission android:name="android.permission.health.READ_WEIGHT" />
+    <uses-permission android:name="android.permission.health.READ_BODY_FAT" />
+    <uses-permission android:name="android.permission.health.READ_LEAN_BODY_MASS" />
+    <uses-permission android:name="android.permission.health.READ_BONE_MASS" />
+    <uses-permission android:name="android.permission.health.READ_BODY_WATER_MASS" />
+    <uses-permission android:name="android.permission.health.READ_BASAL_METABOLIC_RATE" />
+    <uses-permission android:name="android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND" />
+    <!-- The job waits for a network; Android asks for this before it will hold a job to that. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Keeps that job scheduled across a restart of the phone. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- Whether the Health Connect app is there, on Android 13 and lower, and Gadgetbridge, which
          the watch is reached through. -->
