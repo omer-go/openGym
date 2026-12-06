@@ -91,6 +91,20 @@ export function buildPlannedEntry(stored, cfg0, routine, { noProg = false, typed
 }
 
 /**
+ * A lift added to a one-tap workout, or swapped into one, built on the workout's own progression the
+ * way the lifts it picked are (generate.js generatedEntries). `cfg` is the config it goes in with and
+ * `seed` the one the workout's setup gave it (generate.js sessionConfig), which the settings sheet
+ * opened on. The seed's weight is a placeholder, not a choice: left as it was, the prescription
+ * decides the weight and the reps from history; changed in the sheet, it is the weight for today
+ * (buildPlannedEntry `typed`). Taken as typed whole, the entry showed the placeholder as its target:
+ * 0 lb at the top of the rep range.
+ */
+export function buildSetupEntry(stored, cfg, seed) {
+  const typed = seed && (cfg.weight || 0) !== (seed.weight || 0) ? (cfg.weight || 0) : null
+  return buildPlannedEntry(stored, cfg, null, { typed })
+}
+
+/**
  * What an exercise's settings sheet opens with in a running session: the entry's target with the
  * sets and reps (the range, the seconds) its routine planned put back in place of today's.
  *

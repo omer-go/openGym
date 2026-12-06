@@ -74,7 +74,7 @@ import { useAutoMore } from './lib/use-auto-more.js'
 import { isFav, toggleFav, sortFavouritesFirst, sortYoursFirst } from './lib/favourites.js'
 import { isSkipped, skipIds, toggleSkip } from './lib/skipped.js'
 import { outgrown } from './lib/outgrown.js'
-import { buildSessionEntries, buildPlannedEntry, builtOutOfProgression } from './lib/session-start.js'
+import { buildSessionEntries, buildPlannedEntry, buildSetupEntry, builtOutOfProgression } from './lib/session-start.js'
 import { finishCompare, finishCardio } from './lib/finish-compare.js'
 import { workoutFit, fitFileName } from './lib/fit-export.js'
 import { joinSessionNoProg } from './lib/session-noprog.js'
@@ -1600,8 +1600,13 @@ function swapEntryTo(index, ex, picked, extra = {}, done, typed = false) {
   if (!current) return
   // The workout's settings reach the new exercise: what was typed in the settings sheet stands
   // (it opened on them), anything else is set up for the slot.
+  // `seed`: what a one-tap workout's setup gives the slot. The settings sheet opened on it, so a
+  // pick from the sheet is still built on the slot's progression (buildSetupEntry).
   let cfg = picked, setup = false
-  if (!typed) ({ cfg, typed, setup = false } = slotConfig(st, index, ex.id, picked))
+  const slot = slotConfig(st, index, ex.id, picked)
+  const seed = slot.setup ? slot.cfg : null
+  if (!typed) ({ cfg, typed, setup = false } = slot)
+  else setup = !!seed
   // A combo's member swaps to an exercise built for the combo's rounds and kind (lib/combo.js).
   const full = { ...cfg, ...comboSwapSeed(current), id: ex.id }
   // A swap is an in-place substitution — routine identity is unchanged, so the replacement
@@ -1620,9 +1625,9 @@ function swapEntryTo(index, ex, picked, extra = {}, done, typed = false) {
   // generator builds its lifts (lib/generate.js generatedEntries): built freestyle it would only
   // repeat last time's numbers.
   const programmed = freestyle && setup && current.noProg !== true && modeOf(full) === 'reps'
-    ? buildPlannedEntry(past, full, null) : null
+    ? buildSetupEntry(past, full, seed) : null
   const built = programmed
-    ? { target: programmed.target, plan: programmed.plan, sets: programmed.sets }
+    ? programmed
     : freestyle
     ? { target: withMeaning(st, cfg, ex.id), plan: null, sets: applyIntensifierPlan(buildSets(historyAs(past, ex.id, dbLoadFor(st, full)), full, { step: (modeOf(full) === 'reps' && ownedWeightsFor(st, full)) || step, ...(typed ? { useTarget: true } : { preferLast: true }) }), full, dropGrid(st, full)) }
     : buildPlannedEntry(past, full, slotRoutine, { noProg: builtOutOfProgression(current, slotRoutine) })

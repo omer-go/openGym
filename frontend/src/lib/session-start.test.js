@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildSessionEntries, buildPlannedEntry, plannedConfigOf, builtOutOfProgression } from './session-start.js'
+import { buildSessionEntries, buildPlannedEntry, buildSetupEntry, plannedConfigOf, builtOutOfProgression } from './session-start.js'
 import { readSession } from './progression.js'
 import { isWarmupRow } from './workout-model.js'
 
@@ -223,5 +223,32 @@ describe('builtOutOfProgression', () => {
     expect(builtOutOfProgression({ noProg: true }, null)).toBe(false)
     expect(builtOutOfProgression({ rid: 'd' }, deload)).toBe(false)
     expect(builtOutOfProgression(null, deload)).toBe(false)
+  })
+})
+
+describe('a lift added to or swapped into a one-tap workout (buildSetupEntry)', () => {
+  const CRUNCH = '0175'   // cable kneeling crunch
+  // What the workout's setup gives the slot (generate.js sessionConfig): the top of the range, no weight yet.
+  const seed = { id: CRUNCH, sets: 2, mode: 'reps', reps: 20, weight: 0, repsMin: 12, prog: 'double', warmupSets: 1, restSec: 15 }
+  const past = () => ({ unit: 'lb', exWeights: {}, routines: [], week: {}, dayPlan: {}, workouts: [{
+    id: 'w1', d: '2026-12-03', start: 1, end: 2, entries: [{ id: CRUNCH,
+      target: { ...seed, weight: 120, reps: 16 }, planned: { sets: 2, reps: 20, repsMin: 12, weight: 0 },
+      sets: [{ w: 60, r: 16, done: true, warmup: true }, { w: 120, r: 16, rir: 2, done: true }, { w: 120, r: 16, rir: 2, done: true }] }],
+  }] })
+  const workRows = e => e.sets.filter(s => !isWarmupRow(s))
+
+  it('takes its weight and reps from the progression, not the setup\'s placeholder', () => {
+    const e = buildSetupEntry(past(), { ...seed }, seed)
+    expect(e.target.weight).toBe(120)
+    expect(e.target.reps).toBe(17)
+    expect(e.plan).toBeTruthy()
+    expect(e.planned).toMatchObject({ sets: 2, reps: 20, repsMin: 12 })
+    expect(workRows(e).map(s => s.w)).toEqual([120, 120])
+  })
+
+  it('keeps a weight changed in the settings sheet as today\'s', () => {
+    const e = buildSetupEntry(past(), { ...seed, weight: 100 }, seed)
+    expect(e.target.weight).toBe(100)
+    expect(workRows(e).map(s => s.w)).toEqual([100, 100])
   })
 })

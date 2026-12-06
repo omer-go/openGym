@@ -39,7 +39,7 @@ import { Button, Check, NumberField } from '../components/ui.jsx'
 import { defaultIncrement, weightIncrement, stepWeight } from '../lib/progression.js'
 import { withInferredWeight } from '../lib/infer-weight.js'
 import { progressionGuidance } from '../lib/progression-copy.js'
-import { buildPlannedEntry, plannedConfigOf, builtOutOfProgression } from '../lib/session-start.js'
+import { buildPlannedEntry, buildSetupEntry, plannedConfigOf, builtOutOfProgression } from '../lib/session-start.js'
 import { routineChangesFromEntry, updateRoutineFromEntry } from '../lib/routines.js'
 import { sessionNoProg, setSessionNoProg, setEntryNoProg, joinSessionNoProg } from '../lib/session-noprog.js'
 import { glyphOf } from '../lib/glyphs.js'
@@ -1468,7 +1468,10 @@ function ActiveWorkout() {
     const full = { ...cfg, id }
     // Freestyle stamps the meaning of a dumbbell weight and reads last time in it, the way
     // buildPlannedEntry does for a planned exercise (lib/dumbbells.js).
-    const built = freestyle
+    // A lift added to a one-tap workout goes on the workout's progression, as the ones it picked do
+    // (lib/session-start.js buildSetupEntry): taken as typed it showed the setup's placeholder target.
+    const setupSeed = freestyle && modeOf(full) === 'reps' ? sessionConfig(past, id, s.active) : null
+    const built = setupSeed ? buildSetupEntry(past, full, setupSeed) : freestyle
       ? { target: withMeaning(s, cfg, id), plan: null, sets: applyIntensifierPlan(buildSets(historyAs(past, id, dbLoadFor(s, full)), full, {
         step: modeOf(full) === 'reps' ? (ownedWeightsFor(s, full) || weightIncrement(full, s.unit)) : defaultIncrement(id, s.unit), ...(typed ? { useTarget: true } : { preferLast: true }),
       }), full, dropGrid(s, full)) }
