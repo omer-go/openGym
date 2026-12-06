@@ -19,11 +19,11 @@
 import { modeOf, repStep, rerampWarmups, isBw, isPerSide, entryExcluded, entryRoutineId } from './history.js'
 import { isConditioning, isConditioningCfg } from './conditioning.js'
 import { EXIDX, isAssisted, isLoadedEq, defaultIncrement } from './exercises.js'
-import { isWarmupRow, isSideSet, syncSideAggregate, makeSideSet } from './workout-model.js'
+import { isWarmupRow, isSideSet, syncSideAggregate, makeSideSet, isFailureSet } from './workout-model.js'
 import { normalizeRepRange } from './rep-range.js'
 import { isPyramid } from './pyramid.js'
 import { backoffAt } from './backoff.js'
-import { ownedWeightsFor, ownedUp, ownedDeload, ownedAround } from './dumbbells.js'
+import { ownedWeightsFor, ownedUp, ownedDown, ownedDeload, ownedAround } from './dumbbells.js'
 
 export const POLICIES = ['off', 'linear', 'greyskull', 'double', 'triple', 'time']
 
@@ -263,6 +263,32 @@ function loadOf(entry, sets) {
   return loaded.length ? Math.min(...loaded) : 0
 }
 
+// --- reading a session by its effort ---------------------------------------------------------
+//
+// A set's effort rating says whether the reps logged were all there was. Three things are read
+// off it, and only off it: a session nobody rated is judged exactly as before.
+//   · the working weight: a load taken to the limit and then lowered for the sets after it was
+//     an overshoot, so the weight the session ended on is the one that counts, not the heaviest
+//     one touched (40 × 14 to failure, 40 × 10, then 20 × 15 is a 20 session);
+//   · `spent`: a set fell short of its reps with nothing left, the miss that says the target was
+//     too high;
+//   · `eased`: every short set still had reps in reserve, a set cut short rather than a failure.
+// At or under this a set was at its limit; from EASY_RIR up a short set was stopped early.
+export const LIMIT_RIR = 0.5
+// A raise of more than this share of the weight is a big step (15 → 20 lb dumbbells).
+export const BIG_STEP = 0.15
+export const EASY_RIR = 2
+const rirOfSet = s => (!s ? null : s.rir != null ? Number(s.rir) : s.rpe != null ? 10 - s.rpe : isFailureSet(s) ? 0 : null)
+function workingLoad(entry, sets, heaviest) {
+  if (isAssisted(entry && entry.id ? { id: entry.id } : entry)) return heaviest
+  const done = sets.filter(s => s.done)
+  if (done.length < 2) return heaviest
+  const ended = Number(done[done.length - 1].w) || 0
+  if (!(ended > 0) || ended >= heaviest) return heaviest
+  const limit = s => { const r = rirOfSet(s); return r != null && r <= LIMIT_RIR }
+  return done.some(s => (Number(s.w) || 0) > ended && limit(s)) ? ended : heaviest
+}
+
 export function readSession(entry, fallback) {
   const target = (entry && entry.target) || fallback || {}
   const mode = modeOf({ ...target, id: entry && entry.id })
@@ -313,9 +339,18 @@ export function readSession(entry, fallback) {
   const top = step > 0 && sets.length ? Number(sets[0].w) || 0 : 0
   const heavyEnough = (s, k) => !(top > 0) || k === 0 || (Number(s.w) || 0) >= backoffAt(top, k, step) - 0.05
   const reps = sets.map((s, k) => (s.done && heavyEnough(s, k) ? (s.r || 0) : 0))
+  const heaviest = loadOf(entry, sets)
+  // Back-off sets are lighter by design, so the top set stays the session's weight there.
+  const weight = step > 0 ? heaviest : workingLoad(entry, sets, heaviest)
+  const goalAt = k => (rowGoals ? rowGoals[k] ?? goal : goal)
+  const short = sets.filter((s, k) => s.done && (s.r || 0) < goalAt(k)).map(rirOfSet)
   return {
     mode, target, goal, reps,
-    weight: loadOf(entry, sets),
+    weight,
+    // What was done, set by set, for the effort-aware read in nextPrescription.
+    rows: sets.filter(s => s.done).map(s => ({ w: Number(s.w) || 0, r: s.r || 0, rir: rirOfSet(s) })),
+    spent: short.some(r => r != null && r < EASY_RIR),
+    eased: short.length > 0 && short.every(r => r != null && r >= EASY_RIR),
     count: reps.length,                                   // the dimension bodyweight work grows (#33)
     low: reps.length ? Math.min(...reps) : 0,
     amrap: reps.length ? reps[reps.length - 1] : 0,       // Greyskull's final set
@@ -438,6 +473,59 @@ export function stallCount(sessions, policy) {
   return n
 }
 
+// --- a target every set can make (effort-aware) ----------------------------------------------
+//
+// One rep target for all the sets, set where the sets can all reach it. Sets taken to the limit
+// on short rests fall away (8, 7, 6), and asking 8 of every set again fails the same way every
+// time. The reps a session spread over its sets is what it can hold flat (7, 7, 7), and that is
+// asked for instead; a clean session then moves it up again the usual way.
+// It is read off the trend, not one day: the middle of the last three sessions at this weight,
+// so one bad session after good ones does not pull the target down, and two do. A session that
+// did better than the trend is taken at its word.
+const TREND = 3
+const meanOf = a => a.reduce((x, y) => x + y, 0) / a.length
+const medianOf = a => { const b = [...a].sort((x, y) => x - y); const m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2 }
+/** The reps a session averaged over its first `n` sets at the working weight (or heavier). */
+export function heldReps(session, n) {
+  const rows = (session?.rows || []).filter(x => x.w >= (session.weight || 0) - 0.05 && x.r > 0).slice(0, Math.max(1, n || 1))
+  return rows.length ? meanOf(rows.map(x => x.r)) : null
+}
+// The last sessions at the weight the latest one was done at, newest last.
+function runAtWeight(sessions) {
+  const last = sessions[sessions.length - 1]
+  const run = []
+  for (let i = sessions.length - 1; i >= 0 && run.length < TREND && sessions[i].weight === last.weight; i--) run.unshift(sessions[i])
+  return run
+}
+/**
+ * The flat rep target the trend says every one of `n` sets can make, or null when the last
+ * session did not miss at its limit (then the policy's own rule decides).
+ */
+export function manageableReps(sessions, n, step = 1) {
+  const last = sessions[sessions.length - 1]
+  if (!last || !last.spent) return null
+  const held = runAtWeight(sessions).map(s => heldReps(s, n)).filter(v => v != null)
+  const latest = heldReps(last, n)
+  if (!held.length || latest == null) return null
+  // The middle of the run keeps one bad day from deciding; the latest session decides when it
+  // is the better of the two, since reps just made are not in doubt.
+  const reps = Math.floor(Math.max(latest, medianOf(held)) + 1e-9)
+  return Math.max(1, reps - (step > 1 ? reps % step : 0))
+}
+/**
+ * Is the weight itself too much? True when the first set at it failed under the bottom of the
+ * rep range, or when two of the last three sessions at it averaged under the bottom at their
+ * limit. Then waiting out three stalls only repeats the miss.
+ */
+export function overshot(sessions, n, bottom) {
+  const last = sessions[sessions.length - 1]
+  if (!last || !last.spent || !(bottom > 0) || !(last.weight > 0)) return false
+  const first = (last.rows || []).find(x => Math.abs(x.w - last.weight) <= 0.05)
+  if (first && first.rir != null && first.rir <= LIMIT_RIR && first.r < bottom) return true
+  const under = runAtWeight(sessions).filter(s => s.spent && (heldReps(s, n) ?? bottom) < bottom)
+  return under.length >= 2 && under.includes(last)
+}
+
 /**
  * The next prescription for one exercise.
  *
@@ -471,6 +559,10 @@ export function nextPrescription(S, cfg, routine) {
   const easier = weight => (assisted ? addStep(weight, inc, inc) : owned ? ownedDeload(owned, weight, DELOAD_FACTOR) : deloadTo(weight, inc))
   // At the heaviest bell there is nothing to raise to: the weight holds and the line says why.
   const topped = weight => !!owned && ownedUp(owned, weight) == null
+  // One step back, for a weight that proved too much (see overshot): the bell below, the grid
+  // step below, or one step more help on an assistance machine.
+  const oneDown = weight => (assisted ? addStep(weight, inc, inc) : owned ? ownedDown(owned, weight) ?? weight : Math.max(inc, addStep(weight, -inc, inc)))
+  const planSets = Math.max(1, cfg.sets || 1)
   const toppedOut = (weight, extra = {}) => ({ policy, kind: 'hold', weight, ...extra, why: ['You’ve outgrown the rack: {0} {1} is your heaviest dumbbell, so the weight stays.', weight, unit] })
 
 
@@ -506,7 +598,16 @@ export function nextPrescription(S, cfg, routine) {
     // touched still carries the one it was created with, so there the history decides.
     const set = cfg.weight > 0 && last.planned && (last.planned.weight ?? null) !== cfg.weight ? { weight: cfg.weight } : null
     if (mode === 'time') return { policy, kind: 'hold', ...set, sec: cfg.sec || last.goal || undefined, why }
-    if (!set && last.weight <= 0 && climbsReps(cfg)) return { policy, kind: 'hold', weight: 0, reps: cfg.reps || undefined, why }
+    if (!set && last.weight <= 0 && climbsReps(cfg)) {
+      // Short at the limit last time: the plan's reps are asked of every set only as far as
+      // every set can make them (see manageableReps).
+      const fit = cfg.reps > 0 ? manageableReps(sessions, planSets, repStep(cfg)) : null
+      if (fit != null && fit < cfg.reps) {
+        const reps = Math.max(Math.min(cfg.repsMin > 0 ? cfg.repsMin : 1, cfg.reps), fit)
+        return { policy, kind: 'hold', weight: 0, reps, why: ['Fell short at your limit, so {0} reps in every set this time.', reps] }
+      }
+      return { policy, kind: 'hold', weight: 0, reps: cfg.reps || undefined, why }
+    }
     // A loaded lift logged at 0 had no weight typed in (see below): the plan's, if it has one.
     const held = set || (last.weight > 0 ? { weight: last.weight } : cfg.weight > 0 ? { weight: cfg.weight } : {})
     if (triple) {
@@ -519,8 +620,15 @@ export function nextPrescription(S, cfg, routine) {
       const range = normalizeRepRange(cfg.reps || last.goal || 10, cfg.repsMin, repStep(cfg))
       // A new weight starts at the bottom of the range, the way a raise does: the reps managed
       // were managed at another load.
-      const aim = set ? range.repsMin : Math.min(range.reps, Math.max(range.repsMin, last.low + repStep(cfg)))
-      return { policy, kind: 'hold', ...held, reps: aim, why }
+      if (!set && overshot(sessions, planSets, range.repsMin)) {
+        const dw = oneDown(last.weight)
+        if (dw !== last.weight) return { policy, kind: 'deload', weight: dw, reps: range.repsMin, why: ['Under {0} reps at your limit. Back to {1} {2} and build up again.', range.repsMin, dw, unit] }
+      }
+      const fit = set ? null : manageableReps(sessions, planSets, repStep(cfg))
+      const aim = set ? range.repsMin
+        : fit != null ? Math.min(range.reps, Math.max(range.repsMin, fit))
+          : Math.min(range.reps, Math.max(range.repsMin, last.low + repStep(cfg)))
+      return { policy, kind: 'hold', ...held, reps: aim, why: fit != null ? ['Fell short at your limit, so {0} reps in every set this time.', aim] : why }
     }
     return { policy, kind: 'hold', ...held, reps: cfg.reps || undefined, why }
   }
@@ -556,6 +664,13 @@ export function nextPrescription(S, cfg, routine) {
     const planSets = Math.max(1, cfg.sets || 1)
     const reached = last.planned ? Math.max(planSets, (last.target && last.target.sets) || 0) : planSets
     const keep = reached > planSets ? { sets: reached } : {}
+    if (!last.ok && goal > 0) {
+      const fit = manageableReps(sessions, reached, repStep(cfg))
+      if (fit != null && fit < goal) {
+        const reps = Math.max(Math.min(cfg.repsMin > 0 ? cfg.repsMin : 1, goal), fit)
+        return { policy, kind: 'hold', weight: 0, reps, ...keep, why: ['Fell short at your limit, so {0} reps in every set this time.', reps] }
+      }
+    }
     if (!last.ok || goal <= 0) return { policy, kind: 'hold', weight: 0, reps: goal || undefined, ...keep, why: ['Bodyweight: same target again until every set is clean.'] }
     // A ceiling turns "+1 rep forever" into a plan (issue #33). Past the top of the range the
     // reps go back to the bottom and a set is added instead, which is how bodyweight work
@@ -692,6 +807,14 @@ export function nextPrescription(S, cfg, routine) {
     if (last.ok && last.low >= top) {
       if (topped(w)) return toppedOut(w, { reps: top })
       const up = harder(w, inc)
+      // A big step from a session that was already at its limit is the raise that fails: the
+      // top of the range once more first, unless the session before made it too.
+      const prev = sessions[sessions.length - 2]
+      const atLimit = (last.rows || []).some(x => x.rir != null && x.rir <= LIMIT_RIR)
+      const twice = !!prev && prev.weight === w && prev.ok && prev.low >= top
+      if (!assisted && w > 0 && (up - w) / w > BIG_STEP && atLimit && !twice) {
+        return { policy, kind: 'hold', weight: w, reps: top, why: ['Top of the range, but at your limit and the next step is a big one. {0} reps once more first.', top] }
+      }
       // Over owned bells the step is whatever the next one is: 9 → 11 is 2 kg, 18 → 19 is 1.
       const by = owned ? Math.round((up - w) * 100) / 100 : inc
       return {
@@ -711,6 +834,22 @@ export function nextPrescription(S, cfg, routine) {
           ? ['Stuck for {0} sessions. Back to {1} {2} of help, then build up again.', stalls, dw, unit]
           : ['Stuck for {0} sessions. Deload to {1} {2}.', stalls, dw, unit]
       }
+    }
+    // The weight itself was too much: one step back now, not after three more misses.
+    if (overshot(sessions, planSets, bottom)) {
+      const dw = oneDown(w)
+      if (dw !== w) return { policy, kind: 'deload', weight: dw, reps: bottom, why: ['Under {0} reps at your limit. Back to {1} {2} and build up again.', bottom, dw, unit] }
+    }
+    // Short with reps still in reserve was a set cut short, not a failure: the same target.
+    if (last.eased && last.goal > 0) {
+      const same = Math.min(top, Math.max(bottom, last.goal))
+      return { policy, kind: 'hold', weight: w, reps: same, why: ['Short, but with reps in reserve. Same weight, {0} reps again.', same] }
+    }
+    // Short at the limit: the reps every set can make, never more than was asked last time.
+    const fit = manageableReps(sessions, planSets, repStep(cfg))
+    if (fit != null) {
+      const even = Math.min(top, Math.max(bottom, Math.min(fit, last.goal || fit)))
+      return { policy, kind: 'hold', weight: w, reps: even, why: ['Fell short at your limit, so {0} reps in every set this time.', even] }
     }
     const aim = Math.min(top, Math.max(bottom, last.low + repStep(cfg)))
     return { policy, kind: 'hold', weight: w, reps: aim, why: ['Same weight, aim for {0} reps this time.', aim] }

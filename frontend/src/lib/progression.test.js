@@ -1140,3 +1140,128 @@ describe('a weight off the increment grid keeps its offset when it goes up (issu
     expect(p.weight).toBe(62.5)
   })
 })
+
+// Reading a session by its effort ratings: the working weight, a flat target every set can
+// make, and a weight that proved too much. Sessions are [[weight, reps, rir], ...] per set.
+describe('effort-aware targets', () => {
+  const cfg = { id: LIFT, sets: 3, reps: 15, repsMin: 10, weight: 40, prog: 'double', inc: 5 }
+  const rated = (id, sessions, target, planned) => ({
+    unit: 'lb',
+    workouts: sessions.map((rows, i) => ({
+      d: '2026-02-' + String(i + 1).padStart(2, '0'),
+      entries: [{
+        id,
+        target: typeof target === 'function' ? target(i) : target,
+        ...(planned ? { planned } : {}),
+        sets: rows.map(([w, r, rir]) => ({ w, r, done: true, ...(rir == null ? {} : { rir }) }))
+      }]
+    }))
+  })
+  const T = { sets: 3, reps: 15, repsMin: 10, weight: 40 }
+
+  it('takes the weight the session ended on when a heavier one was taken to failure', () => {
+    const s = readSession({ id: LIFT, target: T, sets: [{ w: 40, r: 14, rir: 0, done: true }, { w: 40, r: 10, rir: 0, done: true }, { w: 20, r: 15, rir: 1, done: true }] })
+    expect(s.weight).toBe(20)
+    expect(s.spent).toBe(true)
+  })
+  it('keeps the heaviest weight for a ramp up, and for a drop nobody rated', () => {
+    const ramp = readSession({ id: LIFT, target: T, sets: [{ w: 30, r: 15, rir: 3, done: true }, { w: 35, r: 15, rir: 2, done: true }, { w: 40, r: 15, rir: 1, done: true }] })
+    expect(ramp.weight).toBe(40)
+    const unrated = readSession({ id: LIFT, target: T, sets: [{ w: 40, r: 14, done: true }, { w: 40, r: 10, done: true }, { w: 20, r: 15, done: true }] })
+    expect(unrated.weight).toBe(40)
+    expect(unrated.spent).toBe(false)
+  })
+  it('keeps the top set as the weight when the lighter sets are planned back-off sets', () => {
+    const s = readSession({ id: LIFT, target: { ...T, backoffStep: 10 }, sets: [{ w: 40, r: 15, rir: 0, done: true }, { w: 35, r: 15, rir: 1, done: true }, { w: 30, r: 15, rir: 1, done: true }] })
+    expect(s.weight).toBe(40)
+  })
+
+  it('asks every set for the reps the sets averaged after a miss at the limit', () => {
+    const S = rated(LIFT, [[[40, 14, 1], [40, 12, 0], [40, 10, 0]]], T)
+    expect(nextPrescription(S, cfg)).toMatchObject({ kind: 'hold', weight: 40, reps: 12 })
+  })
+  it('never asks for more than last time after a miss, and stays inside the range', () => {
+    const over = rated(LIFT, [[[40, 16, 1], [40, 12, 0], [40, 11, 0]]], { ...T, reps: 12 })
+    expect(nextPrescription(over, cfg)).toMatchObject({ kind: 'hold', reps: 12 })
+    const low = rated(LIFT, [[[40, 12, 1], [40, 10, 0], [40, 7, 0]]], T)
+    expect(nextPrescription(low, cfg)).toMatchObject({ kind: 'hold', weight: 40, reps: 10 })
+  })
+  it('does not let one bad session after good ones pull the target down', () => {
+    const S = rated(LIFT, [
+      [[40, 13, 2], [40, 13, 1], [40, 13, 1]],
+      [[40, 14, 2], [40, 14, 1], [40, 14, 1]],
+      [[40, 15, 1], [40, 9, 0], [40, 6, 0]]
+    ], i => ({ ...T, reps: 13 + i }))
+    // The three sessions held 13, 14 and 10 on average: the middle one decides.
+    expect(nextPrescription(S, cfg)).toMatchObject({ kind: 'hold', weight: 40, reps: 13 })
+  })
+  it('follows the trend down when two of the last three fell short', () => {
+    const S = rated(LIFT, [
+      [[40, 14, 2], [40, 14, 1], [40, 14, 1]],
+      [[40, 15, 0], [40, 11, 0], [40, 10, 0]],
+      [[40, 14, 0], [40, 11, 0], [40, 10, 0]]
+    ], i => ({ ...T, reps: i ? 15 : 14 }))
+    expect(nextPrescription(S, cfg)).toMatchObject({ kind: 'hold', weight: 40, reps: 12 })
+  })
+  it('holds the same target when the short sets still had reps in reserve', () => {
+    const S = rated(LIFT, [[[40, 14, 3], [40, 12, 3], [40, 12, 2]]], { ...T, reps: 14 })
+    expect(nextPrescription(S, cfg)).toMatchObject({ kind: 'hold', weight: 40, reps: 14 })
+  })
+  it('leaves an unrated miss to the old rule', () => {
+    const S = rated(LIFT, [[[40, 14], [40, 12], [40, 10]]], T)
+    expect(nextPrescription(S, cfg)).toMatchObject({ kind: 'hold', weight: 40, reps: 11 })
+  })
+
+  it('steps the weight back at once when the first set fails under the range', () => {
+    const S = rated(LIFT, [[[40, 8, 0], [40, 7, 0], [40, 6, 0]]], { ...T, reps: 10 })
+    expect(nextPrescription(S, cfg)).toMatchObject({ kind: 'deload', weight: 35, reps: 10 })
+  })
+  it('steps the weight back when two of the last three sessions averaged under the range', () => {
+    const S = rated(LIFT, [
+      [[40, 11, 1], [40, 9, 0], [40, 7, 0]],
+      [[40, 11, 1], [40, 9, 0], [40, 8, 0]]
+    ], { ...T, reps: 11 })
+    expect(nextPrescription(S, cfg)).toMatchObject({ kind: 'deload', weight: 35 })
+  })
+  it('does not step back for one session under the range', () => {
+    const S = rated(LIFT, [[[40, 11, 1], [40, 9, 0], [40, 7, 0]]], { ...T, reps: 11 })
+    expect(nextPrescription(S, cfg)).toMatchObject({ kind: 'hold', weight: 40, reps: 10 })
+  })
+
+  it('wants the top of the range twice before a big step from a session at its limit', () => {
+    const small = { id: LIFT, sets: 2, reps: 15, repsMin: 10, weight: 15, prog: 'double', inc: 5 }
+    const t = { sets: 2, reps: 15, repsMin: 10, weight: 15 }
+    const once = rated(LIFT, [[[15, 15, 1], [15, 15, 0]]], t)
+    expect(nextPrescription(once, small)).toMatchObject({ kind: 'hold', weight: 15, reps: 15 })
+    const twice = rated(LIFT, [[[15, 15, 1], [15, 15, 0]], [[15, 15, 1], [15, 15, 0]]], t)
+    expect(nextPrescription(twice, small)).toMatchObject({ kind: 'up', weight: 20 })
+    const fresh = rated(LIFT, [[[15, 15, 2], [15, 15, 1]]], t)
+    expect(nextPrescription(fresh, small)).toMatchObject({ kind: 'up', weight: 20 })
+    // 100 → 105 is a small step: a session at its limit still earns it.
+    const heavy = rated(LIFT, [[[100, 15, 1], [100, 15, 0]]], { ...t, weight: 100 })
+    expect(nextPrescription(heavy, { ...small, weight: 100 })).toMatchObject({ kind: 'up', weight: 105 })
+  })
+
+  describe('bodyweight', () => {
+    const bw = { id: LIFT, sets: 3, reps: 8, repsMin: 6, weight: 0, prog: 'double', bodyweight: true }
+    const t = { sets: 3, reps: 8, repsMin: 6, weight: 0, bodyweight: true }
+    it('turns 8, 7, 6 into 7 in every set', () => {
+      const S = rated(LIFT, [[[0, 8, 1], [0, 7, 0], [0, 6, 0]]], t)
+      expect(nextPrescription(S, bw)).toMatchObject({ kind: 'hold', weight: 0, reps: 7 })
+    })
+    it('goes up again once every set made it', () => {
+      const S = rated(LIFT, [[[0, 8, 1], [0, 7, 0], [0, 6, 0]], [[0, 7, 2], [0, 7, 1], [0, 7, 0]]], i => ({ ...t, reps: i ? 7 : 8 }))
+      expect(nextPrescription(S, bw)).toMatchObject({ kind: 'up', weight: 0, reps: 8 })
+    })
+    it('reads only as many sets as the new plan has when the plan changed', () => {
+      const planned = { sets: 4, reps: 8, repsMin: 6, weight: 0 }
+      const S = rated(LIFT, [[[0, 8, 2], [0, 7, 0.5], [0, 6, 0], [0, 5, 0]]], { ...t, sets: 4 }, planned)
+      expect(nextPrescription(S, bw)).toMatchObject({ kind: 'hold', weight: 0, reps: 7 })
+    })
+    it('keeps the plan after a clean session under a changed plan', () => {
+      const planned = { sets: 4, reps: 7, repsMin: 6, weight: 0 }
+      const S = rated(LIFT, [[[0, 7, 2], [0, 7, 1], [0, 7, 1], [0, 7, 0]]], { ...t, sets: 4, reps: 7 }, planned)
+      expect(nextPrescription(S, bw)).toMatchObject({ kind: 'hold', weight: 0, reps: 8 })
+    })
+  })
+})
