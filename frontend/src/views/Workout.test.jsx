@@ -1284,7 +1284,7 @@ describe('saving progression settings unchanged', () => {
     expect(rows(next(st))).toEqual([[0, 11], [0, 11], [0, 11]])
   })
 
-  it('keeps the plan\'s weight when only the reps are edited, so the restart holds what was lifted', async () => {
+  it('does not take today\'s weight as typed when only the reps are edited; the new plan reads the history', async () => {
     const st = history({ id: BENCH, sets: 3, reps: 12, repsMin: 8, weight: 40, prog: 'double' }, 1)
     await mount(buildCombinedEntries(st, ['A']).entries, 0, { routines: st.routines, workouts: st.workouts })
     await pressProgression()
@@ -1293,10 +1293,10 @@ describe('saving progression settings unchanged', () => {
     await act(async () => { save({ ...unchanged(opened), reps: 10 }) })
     const after = mocks.S.active.entries[0]
     expect(after.planned).toEqual({ sets: 3, reps: 10, repsMin: 8, weight: 40 })
-    // The reps picked are today's (session-start.js typedReps); the rule asked 10 itself here, so
-    // its reason stands, and the weight is still the plan's.
-    expect(after.plan.why[0]).toBe('Plan changed, so starting from your new target.')
-    expect(rows(after)).toEqual([[40, 10], [40, 10], [40, 10]])
+    // 12 were done at 40, past the new top of 10: the new plan starts a step up, not at the 42.5
+    // shown today as though it had been typed. The reps picked are today's (typedReps).
+    expect(after.plan.why[0]).toBe('Your reps for today, set by you.')
+    expect(rows(after)).toEqual([[42.5, 10], [42.5, 10], [42.5, 10]])
   })
 })
 

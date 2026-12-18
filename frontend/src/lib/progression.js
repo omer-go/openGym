@@ -646,6 +646,20 @@ export function nextPrescription(S, cfg, routine) {
         const dw = oneDown(last.weight)
         if (dw !== last.weight) return { policy, kind: 'deload', weight: dw, reps: range.repsMin, why: ['Under {0} reps at your limit. Back to {1} {2} and build up again.', range.repsMin, dw, unit] }
       }
+      // Every set last time already made the new plan's top: that weight is behind you, so the
+      // new range starts one step up rather than asking fewer reps of the same load (12 done at
+      // 50 lb, and a new 6–8 plan asked for 50 × 8). The usual guards: the heaviest bell holds,
+      // and a big step from a session at its limit waits for the top once more.
+      if (!set && !assisted && last.weight > 0 && last.low >= range.reps) {
+        const w0 = last.weight
+        if (topped(w0)) return toppedOut(w0, { reps: range.reps })
+        const up = harder(w0, inc)
+        const atLimit = (last.rows || []).some(x => x.rir != null && x.rir <= LIMIT_RIR)
+        if (up > w0 && !((up - w0) / w0 > BIG_STEP && atLimit)) {
+          const by = owned ? Math.round((up - w0) * 100) / 100 : inc
+          return { policy, kind: 'up', weight: up, reps: range.repsMin, why: ['New plan, and every set last time already made {0} reps. {1} {2} more, starting at {3} reps.', range.reps, by, unit, range.repsMin] }
+        }
+      }
       const fit = set ? null : manageableReps(sessions, planSets, repStep(cfg))
       const aim = set ? range.repsMin
         : fit != null ? Math.min(range.reps, Math.max(range.repsMin, fit))

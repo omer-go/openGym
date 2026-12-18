@@ -190,10 +190,18 @@ describe('an edited routine starts again from its new plan', () => {
   it('aims inside the new range under double progression', () => {
     const st = state([{ id: 'A', name: 'A', ex: [{ id: BENCH, sets: 2, reps: 15, repsMin: 13, weight: 50, prog: 'double' }] }])
     train(st, ['A'])
-    Object.assign(cfgOf(st, 'A'), { reps: 10, repsMin: 8 })
+    Object.assign(cfgOf(st, 'A'), { reps: 8, repsMin: 6 })
+    // Still inside: a new range whose top the last session did not pass holds the weight.
+    const st2 = state([{ id: 'A', name: 'A', ex: [{ id: BENCH, sets: 2, reps: 15, repsMin: 13, weight: 50, prog: 'double' }] }])
+    train(st2, ['A'], { r: 9 })
+    Object.assign(cfgOf(st2, 'A'), { reps: 10, repsMin: 8 })
+    const [held] = start(st2, ['A'])
+    expect(held.plan.kind).toBe('hold')
+    expect(reps(held)).toEqual([10, 10])
+    // Already past the new top at that weight: the new range starts a step up, at its bottom.
     const [e] = start(st, ['A'])
-    expect(e.plan.kind).toBe('hold')
-    expect(reps(e)).toEqual([10, 10])
+    expect(e.plan.kind).toBe('up')
+    expect(reps(e)).toEqual([6, 6])
   })
 
   it('restarts a bodyweight rep goal from the new count, not from the old one plus a rep', () => {

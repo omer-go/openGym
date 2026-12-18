@@ -1271,6 +1271,17 @@ describe('effort-aware targets', () => {
     expect(nextPrescription(S, cfg)).toMatchObject({ kind: 'hold', weight: 40, reps: 12 })
   })
 
+  // A new plan whose top the last session already made at its weight starts a step up: 12 at 50,
+  // then a 6–8 plan, used to ask 50 × 8.
+  it('a new plan already outgrown at the last weight starts one step up, at its bottom', () => {
+    const S = rated(LIFT, [[[50, 12, 3], [50, 12, 1], [50, 12, 2]]], { ...T, reps: 12, weight: 50 }, { sets: 3, reps: 12, repsMin: 10, weight: 0 })
+    expect(nextPrescription(S, { ...cfg, reps: 8, repsMin: 6, weight: 0 })).toMatchObject({ kind: 'up', weight: 55, reps: 6 })
+  })
+  it('a new plan not yet outgrown holds the weight', () => {
+    const S = rated(LIFT, [[[50, 8, 3], [50, 7, 1], [50, 7, 2]]], { ...T, reps: 8, weight: 50 }, { sets: 3, reps: 12, repsMin: 10, weight: 0 })
+    expect(nextPrescription(S, { ...cfg, reps: 8, repsMin: 6, weight: 0 })).toMatchObject({ kind: 'hold', weight: 50 })
+  })
+
   describe('bodyweight', () => {
     const bw = { id: LIFT, sets: 3, reps: 8, repsMin: 6, weight: 0, prog: 'double', bodyweight: true }
     const t = { sets: 3, reps: 8, repsMin: 6, weight: 0, bodyweight: true }
