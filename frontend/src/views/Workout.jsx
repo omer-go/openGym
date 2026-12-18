@@ -30,7 +30,7 @@ import { workoutSettingsSheet } from '../components/WorkoutSettingsSheet.jsx'
 import { durationSheet } from '../components/DurationPicker.jsx'
 import { withSessionRest, sessionConfig } from '../lib/generate.js'
 import { REST_MAX, fmtRest } from '../lib/duration.js'
-import { startFlow, addExerciseSheet, exConfigSheet, exerciseDetailSheet, finishWorkout, exitWorkoutEdit, workoutCompleteSheet, confirmSheet, exerciseNoteSheet, sessionNoteSheet, renameWorkoutSheet, swapActiveWorkoutExercise, quickSwapActiveWorkoutExercise, barWeightSheet, menuSheet, skipMenuItem, effortPickerSheet, exerciseHistorySheet, addRoutineToSessionSheet, finishWorkoutSheet, shuffleGenerated, comboBuilderSheet } from '../sheets.jsx'
+import { startFlow, addExerciseSheet, exConfigSheet, exerciseDetailSheet, finishWorkout, exitWorkoutEdit, workoutCompleteSheet, confirmSheet, exerciseNoteSheet, sessionNoteSheet, renameWorkoutSheet, swapActiveWorkoutExercise, quickSwapActiveWorkoutExercise, barWeightSheet, menuSheet, skipMenuItem, effortPickerSheet, exerciseHistorySheet, addRoutineToSessionSheet, finishWorkoutSheet, shuffleGenerated, comboBuilderSheet, planExplainSheet } from '../sheets.jsx'
 import { afterScrollRestore, scrollRestorePending } from '../components/Modals.jsx'
 import { effortColor } from '../lib/effort.js'
 import Elapsed from '../components/Elapsed.jsx'
@@ -254,6 +254,10 @@ function ExerciseBlock({ entryIdx, compact, dense, editing, onToggle, onToggleSi
       : entry.carried ? t('reps from your last session') : null
     return <div className="small dim planline" style={{ marginBottom: 4 }}>
       {t('Plan: {0}', setsRepsOf({ ...planned, mode }))}{note ? ' · ' + note : ''}
+      {/* Why today's numbers are what they are, from the history they were read off (sheets.jsx
+          PlanExplain). One small (i), so the reasoning is a tap away without a block of text. */}
+      {guidance && <button type="button" className="helpbtn planinfo" aria-label={t('Why these numbers')}
+        onClick={() => planExplainSheet(entryIdx)}><Icon name="info" /></button>}
     </div>
   })()
   // What the rows are held against (#173): the last time in this routine (#216), or the best set
@@ -1031,7 +1035,7 @@ function ActiveWorkout() {
     return m.combo && !comboAll.has(u.join('-')) ? m : null
   }
   const comboCard = (u, m, inert = false) => <ComboCard entries={A.entries} unit={u} meta={m} propsFor={blockProps} inert={inert}
-    onShowAll={() => comboShowAll(u, true)} onUnpair={() => unpairAt(u[0])} onRemove={() => confirmRemoveCombo(u)} onAdd={() => addToCombo(u)} />
+    onShowAll={() => comboShowAll(u, true)} onUnpair={() => unpairAt(u[0])} onRemove={() => confirmRemoveCombo(u)} onAdd={() => addToCombo(u)} onReplace={() => replaceCombo(u)} />
   // The superset header's way back to the combo card it was opened from.
   const comboBack = u => supersetMeta(A.entries, u, { onTarget: true }).combo
     ? <Button size="xs" variant="ghost" icon="list" onClick={() => comboShowAll(u, false)}>{t('Combo view')}</Button> : null
@@ -1450,8 +1454,9 @@ function ActiveWorkout() {
   // It opens on the muscle groups (addExerciseSheet); its Search is the full picker, same handler.
   // One pick, then back to the session: the picker closes once the exercise is in.
   // Where an added exercise lands, and what it is built from: see addExercise.
-  const addContext = () => {
-    const curEntry = A.entries[A.cur]
+  // `at`: the entry whose routine block the new exercise joins; the current one unless given.
+  const addContext = (at = A.cur) => {
+    const curEntry = A.entries[at]
     const curRid = curEntry?.rid
     const routine = curRid ? S.routines.find(r => r.id === curRid) : null
     const freestyle = !routine
@@ -1640,7 +1645,9 @@ function ActiveWorkout() {
         const freestyle = !activeRoutine && !activeEntry.plan
         // A weight changed in the sheet is the one you lift today, whatever the rule would pick.
         const typed = (cfg.weight || 0) !== (opened.weight || 0) ? (cfg.weight || 0) : null
-        const built = buildPlannedEntry(sessionHistory(s), full, activeRoutine, { noProg: freestyle || builtOutOfProgression(activeEntry, activeRoutine), typed })
+        // So are reps changed in it: picked 10, the session asks for 10, not the bottom of the range.
+        const typedReps = cfg.reps > 0 && cfg.reps !== opened.reps ? cfg.reps : null
+        const built = buildPlannedEntry(sessionHistory(s), full, activeRoutine, { noProg: freestyle || builtOutOfProgression(activeEntry, activeRoutine), typed, typedReps })
         const fresh = built.sets
         const doneWarm = activeEntry.sets.filter(x => x.done && isWarmupRow(x))
         const doneWork = activeEntry.sets.filter(x => x.done && !isWarmupRow(x))
@@ -1691,6 +1698,48 @@ function ActiveWorkout() {
     })
     useUI.getState().toast(t('“{0}” added to {1}', exerciseNameText(ex), supersetMeta(A.entries, u, { onTarget: true }).name || t('Combo')))
   }, { title: t('Add to combo'), like: A.entries[u[0]]?.id }) }
+  // The combo traded for one exercise, in its place: picked from the same screen as Add exercise
+  // and built the way an added one is (buildAdded), so in a one-tap workout it goes on the
+  // workout's progression with the slot's sets and reps. Sets logged in the combo go with it,
+  // so that asks first.
+  const replaceCombo = u => {
+    const ids = u.map(i => A.entries[i]?.id)
+    const pick = () => { const picker = addExerciseSheet((ex, quick) => {
+      const ctx = addContext(u[0])
+      const planned = ctx.freestyle ? sessionConfig(sessionHistory(S), ex.id, A) : null
+      const seed = planned || (ctx.freestyle ? withSessionRest(freestyleConfig(sessionHistory(S), { id: ex.id, ...defaultConfig(ex.id) }), A) : null)
+      const commit = (cfg, typed = false) => {
+        picker.close()
+        const now = useStore.getState().S.active?.entries || []
+        if (u.some((i, k) => now[i]?.id !== ids[k])) return
+        const ui = useUI.getState()
+        ui.stopWork()
+        // A rest started in the combo has nothing left to rest for; one owned further down moves up.
+        if (ui.timer && u.includes(ui.timer.forIdx)) ui.stopRest()
+        else ui.shiftRestOwner(Math.max(...u) + 1, 1 - u.length)
+        focusPointerEpoch.current++
+        revealCur.current = true
+        update(s => {
+          const at = Math.min(...u)
+          const built = buildAdded(s, ex.id, cfg, ctx, typed)
+          ;[...u].sort((a, b) => b - a).forEach(i => s.active.entries.splice(i, 1))
+          s.active.entries.splice(at, 0, built)
+          cleanupSg(s.active.entries)
+          s.active.cur = at
+        })
+        useUI.getState().toast(t('Combo replaced with “{0}”', exerciseNameText(ex)))
+      }
+      if (quick) commit(seed || defaultConfig(ex.id), !!planned)
+      else exConfigSheet(ex, null, cfg => commit(cfg, true), null, ctx.routine, seed, null, t('Use instead of the combo'))
+    }, { title: t('Replace combo with'), like: A.entries[u[0]]?.id }) }
+    const hasDone = u.some(i => (A.entries[i]?.sets || []).some(x => x.done))
+    if (!hasDone) return pick()
+    confirmSheet({
+      title: t('Replace combo?'),
+      message: t('The sets you logged for this combo in this session will be lost.'),
+      confirmText: t('Choose exercise'), danger: true, onConfirm: pick,
+    })
+  }
   // The whole combo at once, last entry first so the earlier indices stay put while it goes.
   const confirmRemoveCombo = u => {
     const ids = u.map(i => A.entries[i]?.id)

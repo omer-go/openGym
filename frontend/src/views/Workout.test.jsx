@@ -1293,8 +1293,10 @@ describe('saving progression settings unchanged', () => {
     await act(async () => { save({ ...unchanged(opened), reps: 10 }) })
     const after = mocks.S.active.entries[0]
     expect(after.planned).toEqual({ sets: 3, reps: 10, repsMin: 8, weight: 40 })
+    // The reps picked are today's (session-start.js typedReps); the rule asked 10 itself here, so
+    // its reason stands, and the weight is still the plan's.
     expect(after.plan.why[0]).toBe('Plan changed, so starting from your new target.')
-    expect(rows(after).map(r => r[0])).toEqual([40, 40, 40])
+    expect(rows(after)).toEqual([[40, 10], [40, 10], [40, 10]])
   })
 })
 

@@ -32,7 +32,7 @@ export const startsFromLast = st => st?.startFrom === 'last'
  * prescription keeps its say on reps and sets, but the open rows go to the weight you chose.
  * `start`: a generated day's lift, which opens at a light weight when nothing like it is logged.
  */
-export function buildPlannedEntry(stored, cfg0, routine, { noProg = false, typed = null, start = false } = {}) {
+export function buildPlannedEntry(stored, cfg0, routine, { noProg = false, typed = null, typedReps = null, start = false } = {}) {
   // A lift never logged opens at a weight read off a similar one you have (lib/infer-weight.js):
   // a dumbbell bench from your barbell bench. A weight the routine sets is its own.
   const { cfg, guess } = typed != null ? { cfg: cfg0, guess: null } : withInferredWeight(stored, cfg0, { start })
@@ -44,8 +44,19 @@ export function buildPlannedEntry(stored, cfg0, routine, { noProg = false, typed
   // `plan` is kept on the entry purely so the workout can explain the number it chose.
   const prescribed = noProg ? { policy: 'off', kind: 'off' } : nextPrescription(st, cfg, routine)
   // Without it the prescription read the weight off history again and dropped the one just set.
-  const plan = typed != null && prescribed.kind !== 'off' && modeOf(cfg) === 'reps'
-    ? { ...prescribed, kind: 'hold', weight: typed, why: ['Your weight for today, set by you.'] }
+  // `typedReps`: the reps picked in that sheet are today's too. Left to the prescription, a new
+  // weight with a rep range opened at its bottom: 10 picked over a 10–15 range read as 5–10, and
+  // the session asked for 5.
+  // Only where the rule would have asked for other reps: one that leaves the reps to the plan
+  // (linear) already opens at the picked ones, and keeps its own word for the weight.
+  const ownReps = typedReps > 0 && modeOf(cfg) === 'reps' && prescribed.reps != null && prescribed.reps !== typedReps
+    && !(Array.isArray(prescribed.rowReps) && prescribed.rowReps.length)
+  const plan = (typed != null || ownReps) && prescribed.kind !== 'off' && modeOf(cfg) === 'reps'
+    ? { ...prescribed, kind: 'hold',
+      ...(typed != null ? { weight: typed } : {}),
+      ...(ownReps ? { reps: typedReps } : {}),
+      why: typed != null && ownReps ? ['Your weight and reps for today, set by you.']
+        : typed != null ? ['Your weight for today, set by you.'] : ['Your reps for today, set by you.'] }
     : guess && prescribed.kind === 'first' ? { ...prescribed, why: [guess.reach === 3 ? 'Never logged, and nothing like it either, so this is a light weight to start from. Change it after the first set if it is too easy.' : guess.reach === 2 ? 'Never logged, so this is a guess from your {0}, a different lift for the same muscles ({1} {2} est. max here), started well under it.' : guess.reach === 1 ? 'Never logged, so this is a guess from your {0}, a close variant ({1} {2} est. max here), started a bit under it.' : 'Never logged, so this starts from your {0} ({1} {2} est. max), a little lighter.', EXIDX[guess.from]?.n || guess.from, guess.est, st.unit || 'kg'] }
       : prescribed
   // The warm-up ramp and the prescription snap to the exercise's own increment (1.25 kg
@@ -101,7 +112,9 @@ export function buildPlannedEntry(stored, cfg0, routine, { noProg = false, typed
  */
 export function buildSetupEntry(stored, cfg, seed) {
   const typed = seed && (cfg.weight || 0) !== (seed.weight || 0) ? (cfg.weight || 0) : null
-  return buildPlannedEntry(stored, cfg, null, { typed })
+  // Reps changed from the seed's are picked, as a weight is (buildPlannedEntry `typedReps`).
+  const typedReps = seed && cfg.reps > 0 && cfg.reps !== seed.reps ? cfg.reps : null
+  return buildPlannedEntry(stored, cfg, null, { typed, typedReps })
 }
 
 /**

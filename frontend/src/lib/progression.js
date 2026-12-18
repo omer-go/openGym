@@ -513,6 +513,28 @@ export function manageableReps(sessions, n, step = 1) {
   return Math.max(1, reps - (step > 1 ? reps % step : 0))
 }
 /**
+ * The reps in reserve every set at the session's working weight was left with: the least of
+ * them, or null when a set at it was not rated (then nothing is known about the reserve).
+ */
+export function reserveOf(session) {
+  const rows = (session?.rows || []).filter(x => x.w >= (session.weight || 0) - 0.05 && x.r > 0)
+  if (!rows.length || rows.some(x => x.rir == null || !Number.isFinite(x.rir))) return null
+  return Math.min(...rows.map(x => x.rir))
+}
+/**
+ * Where a clean double-progression session left with reps to spare climbs to: the reps the
+ * weakest set made plus what it had left (rated per side on a per-side lift, so both sides'
+ * worth), on the rep step. Null when the sets were not all rated, or kept less than EASY_RIR:
+ * then the climb is the usual one rep. 10 reps at RIR 3 and 2 aims for 12, not 11.
+ */
+export function reserveClimb(session, step = 1) {
+  const left = reserveOf(session)
+  if (left == null || left < EASY_RIR) return null
+  const reps = (session.low || 0) + Math.floor(left + 1e-9) * Math.max(1, step)
+  return reps - (step > 1 ? reps % step : 0)
+}
+
+/**
  * Is the weight itself too much? True when the first set at it failed under the bottom of the
  * rep range, or when two of the last three sessions at it averaged under the bottom at their
  * limit. Then waiting out three stalls only repeats the miss.
@@ -627,7 +649,8 @@ export function nextPrescription(S, cfg, routine) {
       const fit = set ? null : manageableReps(sessions, planSets, repStep(cfg))
       const aim = set ? range.repsMin
         : fit != null ? Math.min(range.reps, Math.max(range.repsMin, fit))
-          : Math.min(range.reps, Math.max(range.repsMin, last.low + repStep(cfg)))
+          // Reps to spare last time count here too: what the weakest set made plus what it had left.
+          : Math.min(range.reps, Math.max(range.repsMin, reserveClimb(last, repStep(cfg)) ?? last.low + repStep(cfg)))
       return { policy, kind: 'hold', ...held, reps: aim, why: fit != null ? ['Fell short at your limit, so {0} reps in every set this time.', aim] : why }
     }
     return { policy, kind: 'hold', ...held, reps: cfg.reps || undefined, why }
@@ -850,6 +873,24 @@ export function nextPrescription(S, cfg, routine) {
     if (fit != null) {
       const even = Math.min(top, Math.max(bottom, Math.min(fit, last.goal || fit)))
       return { policy, kind: 'hold', weight: w, reps: even, why: ['Fell short at your limit, so {0} reps in every set this time.', even] }
+    }
+    // Every set done with reps to spare: climb by what was left, not by one (a set of 10 at RIR 3
+    // was a set of 13). Enough to reach the top of the range is the top reached: the weight goes up.
+    const spare = last.ok ? reserveClimb(last, repStep(cfg)) : null
+    if (spare != null) {
+      const left = Math.floor(reserveOf(last) + 1e-9)
+      if (spare >= top && !topped(w)) {
+        const up = harder(w, inc)
+        const by = owned ? Math.round((up - w) * 100) / 100 : inc
+        return {
+          policy, kind: 'up', weight: up, reps: bottom,
+          why: assisted
+            ? ['Every set with {0}+ reps in reserve, enough for the top of the range. {1} {2} less help, back to {3} reps.', left, inc, unit, bottom]
+            : ['Every set with {0}+ reps in reserve, enough for the top of the range. {1} {2} more, back to {3} reps.', left, by, unit, bottom]
+        }
+      }
+      const aim = Math.min(top, Math.max(bottom, spare))
+      return { policy, kind: 'hold', weight: w, reps: aim, why: ['Every set with {0}+ reps in reserve. Same weight, aim for {1} reps this time.', left, aim] }
     }
     const aim = Math.min(top, Math.max(bottom, last.low + repStep(cfg)))
     return { policy, kind: 'hold', weight: w, reps: aim, why: ['Same weight, aim for {0} reps this time.', aim] }

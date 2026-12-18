@@ -183,6 +183,37 @@ describe('buildPlannedEntry with a typed weight', () => {
   })
 })
 
+// Reps picked in that sheet are today's too: a dumbbell curl at 15 lb over a 10–15 range, set to
+// 20 lb and 10 reps, opened at 20 × 5 — the new weight started at the bottom of the range the pick
+// had dragged down to 5.
+describe('buildPlannedEntry with typed reps', () => {
+  const cfg = { id: '0439', sets: 2, reps: 15, repsMin: 10, weight: 0, prog: 'double', warmupSets: 1 }
+  const st = {
+    unit: 'lb', exWeights: {}, routines: [],
+    workouts: [{ d: '2026-01-01', entries: [{ id: '0439', target: { sets: 2, reps: 14, repsMin: 10, weight: 15 }, planned: { sets: 2, reps: 15, repsMin: 10, weight: 0 }, sets: [[14, 1], [14, 0]].map(([r, rir]) => ({ w: 15, r, rir, done: true })) }] }],
+  }
+  const work = built => built.sets.filter(s => !isWarmupRow(s))
+
+  it('opens at the weight and the reps you chose', () => {
+    const built = buildPlannedEntry(st, { ...cfg, weight: 20, reps: 10, repsMin: 7 }, null, { typed: 20, typedReps: 10 })
+    expect(built.target).toMatchObject({ weight: 20, reps: 10 })
+    expect(work(built).every(s => s.w === 20 && s.r === 10)).toBe(true)
+    expect(built.plan.why[0]).toBe('Your weight and reps for today, set by you.')
+  })
+  it('takes reps alone and leaves the weight to the rule', () => {
+    // Left to the rule, a 10–20 plan after 14, 14 at the limit climbs one rep: 15. Picked 20, it is 20.
+    expect(buildPlannedEntry(st, { ...cfg, reps: 20, repsMin: 10 }, null).target.reps).toBe(15)
+    const built = buildPlannedEntry(st, { ...cfg, reps: 20, repsMin: 10 }, null, { typedReps: 20 })
+    expect(built.target).toMatchObject({ weight: 15, reps: 20 })
+    expect(built.plan.why[0]).toBe('Your reps for today, set by you.')
+  })
+  it('a one-tap slot set to other reps than its seed opens at them', () => {
+    const seed = { ...cfg }
+    const built = buildSetupEntry(st, { ...cfg, weight: 20, reps: 10, repsMin: 7 }, seed)
+    expect(built.target).toMatchObject({ weight: 20, reps: 10 })
+  })
+})
+
 describe('plannedConfigOf', () => {
   it('puts the plan\'s sets, reps and range back in place of today\'s', () => {
     const entry = {
@@ -240,7 +271,8 @@ describe('a lift added to or swapped into a one-tap workout (buildSetupEntry)', 
   it('takes its weight and reps from the progression, not the setup\'s placeholder', () => {
     const e = buildSetupEntry(past(), { ...seed }, seed)
     expect(e.target.weight).toBe(120)
-    expect(e.target.reps).toBe(17)
+    // 16 reps with 2 in reserve in every set: 18 (progression.js reserveClimb).
+    expect(e.target.reps).toBe(18)
     expect(e.plan).toBeTruthy()
     expect(e.planned).toMatchObject({ sets: 2, reps: 20, repsMin: 12 })
     expect(workRows(e).map(s => s.w)).toEqual([120, 120])

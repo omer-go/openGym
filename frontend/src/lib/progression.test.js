@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   readSession, sessionsFor, stallCount, nextPrescription, applyPrescription, plannedOf, planChanged,
   policyFor, defaultIncrement, weightIncrement, epley1RM, deloadTarget1RM,
-  deloadFactorOf, DELOAD_FACTOR, POLICIES_FOR, DELOAD_AFTER, MAX_BW_SETS
+  deloadFactorOf, DELOAD_FACTOR, POLICIES_FOR, DELOAD_AFTER, MAX_BW_SETS, reserveOf, reserveClimb
 } from './progression.js'
 import { entryExcluded } from './history.js'
 import { EXDB, isAssisted } from './exercises.js'
@@ -1240,6 +1240,35 @@ describe('effort-aware targets', () => {
     // 100 → 105 is a small step: a session at its limit still earns it.
     const heavy = rated(LIFT, [[[100, 15, 1], [100, 15, 0]]], { ...t, weight: 100 })
     expect(nextPrescription(heavy, { ...small, weight: 100 })).toMatchObject({ kind: 'up', weight: 105 })
+  })
+
+  // A clean session with reps to spare climbs by what was left, not by one rep (10 at RIR 3 and 2
+  // was a 12-rep set), and enough to reach the top of the range raises the weight.
+  it('climbs by the reps in reserve when every set made its target with two or more left', () => {
+    const S = rated(LIFT, [[[40, 10, 3], [40, 10, 2], [40, 10, 2]]], { ...T, reps: 10 })
+    expect(nextPrescription(S, cfg)).toMatchObject({ kind: 'hold', weight: 40, reps: 12 })
+    expect(nextPrescription(S, cfg).why[0]).toBe('Every set with {0}+ reps in reserve. Same weight, aim for {1} reps this time.')
+  })
+  it('raises the weight when the reps plus the reserve reach the top of the range', () => {
+    const S = rated(LIFT, [[[40, 13, 3], [40, 13, 2], [40, 13, 2]]], { ...T, reps: 13 })
+    expect(nextPrescription(S, cfg)).toMatchObject({ kind: 'up', weight: 45, reps: 10 })
+  })
+  it('keeps the one-rep climb when a set had under two in reserve, or was not rated', () => {
+    const tight = rated(LIFT, [[[40, 10, 3], [40, 10, 1], [40, 10, 2]]], { ...T, reps: 10 })
+    expect(nextPrescription(tight, cfg)).toMatchObject({ kind: 'hold', weight: 40, reps: 11 })
+    const unrated = rated(LIFT, [[[40, 10, 3], [40, 10], [40, 10, 2]]], { ...T, reps: 10 })
+    expect(nextPrescription(unrated, cfg)).toMatchObject({ kind: 'hold', weight: 40, reps: 11 })
+  })
+  it('counts the reserve once per side on a per-side lift', () => {
+    expect(reserveClimb({ weight: 40, low: 20, rows: [{ w: 40, r: 20, rir: 2 }, { w: 40, r: 20, rir: 3 }] }, 2)).toBe(24)
+  })
+  it('reads the reserve of the sets at the working weight only', () => {
+    expect(reserveOf({ weight: 40, rows: [{ w: 30, r: 10, rir: 5 }, { w: 40, r: 10, rir: 2 }] })).toBe(2)
+    expect(reserveOf({ weight: 40, rows: [{ w: 40, r: 10, rir: null }] })).toBe(null)
+  })
+  it('a new plan opens at the reps plus the reserve of last time', () => {
+    const S = rated(LIFT, [[[40, 10, 3], [40, 10, 2], [40, 10, 2]]], { ...T, reps: 10 }, { sets: 3, reps: 10, repsMin: 8, weight: 40 })
+    expect(nextPrescription(S, cfg)).toMatchObject({ kind: 'hold', weight: 40, reps: 12 })
   })
 
   describe('bodyweight', () => {

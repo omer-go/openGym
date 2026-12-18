@@ -1349,6 +1349,8 @@ body.chips-dragging *{cursor:inherit}
   text-align: start;font-size:13px;line-height:1.38;color:var(--acc);
 }
 .progline.warn{color:var(--yellow)}
+/* the (i) on the plan line: why today's sets are what they are (sheets.jsx PlanExplain) */
+.planinfo{margin-inline-start:6px;vertical-align:-2px;font-size:13px}
 .progline svg{flex:none;margin-top:2px}
 /* "Last time" / "Best set" under the plan line (#173): a button that switches between the two,
    looking like the plain line it replaced, with a small icon to say it can be tapped. */

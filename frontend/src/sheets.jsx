@@ -45,6 +45,7 @@ import { importHevyData, HevyApiError, HEVY_DEV_SETTINGS, mergeHevyRoutines } fr
 import { buildPlanBundle, parsePlan, mergePlan, printPlan, planPrintHTML } from './lib/plan-share.js'
 import { estimate1RM, best1RM, is1RMRecord, REP_CAP, formulaOf, FORMULA_NAMES } from './lib/onerm.js'
 import { exerciseHistory } from './lib/exercise-history.js'
+import { explainPlan } from './lib/plan-explain.js'
 import { isBellEx, dbLoadOf, dbLoadFor, withDbLoad, withDbBells, dbBellsOf, dbSideOf, withDbSide, bellsFor, unlabeledSessions, stampPastMeaning, withMeaning, historyAs, entryDbLoad, currentDbLoad, isOneArm, ownedWeightsFor, dumbbellsOf, ownsDumbbells, withDumbbells, presetWeights, cleanWeights } from './lib/dumbbells.js'
 import { policyFor, defaultIncrement, POLICIES_FOR, POLICY_NAME, POLICY_DESC, MAX_BW_SETS, MAX_TRIPLE_SETS, weightIncrement } from './lib/progression.js'
 import { normalizeRepRange, pickTopReps, repsForSides } from './lib/rep-range.js'
@@ -1196,6 +1197,60 @@ function ExerciseHistory({ exId, about }) {
   </>
 }
 export const exerciseHistorySheet = (exId, { about = true } = {}) => ui().openSheet(() => <ExerciseHistory exId={exId} about={about} />)
+
+/* ============================ why these numbers ============================ */
+// The (i) beside an exercise's plan line in a running session: the rule, the rep range, the
+// reason the rule gave, and the last sessions it read, set by set with their reps in reserve
+// (lib/plan-explain.js). Read from the same history the entry was built from (sessionHistory).
+function PlanExplain({ entryIdx }) {
+  const st = useStore(s => s.S)
+  const entry = st.active?.entries?.[entryIdx]
+  const H = useMemo(() => sessionHistory(st), [st.workouts, st.active?.d, st.unit])
+  const routine = entry?.rid ? (st.routines || []).find(r => r.id === entry.rid) : null
+  const x = useMemo(() => (entry ? explainPlan(H, entry, routine) : null), [H, entry, routine])
+  const ex = entry ? exOr(entry.id) : null
+  if (!x) return <>
+    <h3>{t('Why these numbers')}</h3>
+    <div className="muted">{t('No progression rule decides this exercise: what you set is what you lift.')}</div>
+  </>
+  const per = x.perSide ? 2 : 1
+  const reps = r => (per > 1 ? t('{0}/side', fmtNum(r / per)) : fmtNum(r))
+  const today = x.mode === 'time'
+    ? `${x.today.sets} × ${fmtNum(x.today.sec || 0)}s` + (x.today.weight > 0 ? ` · ${fmtNum(x.today.weight)} ${x.unit}` : '')
+    : `${x.today.sets} × ${x.today.reps != null ? reps(x.today.reps) : '–'}` + (x.today.weight > 0 ? ` · ${fmtNum(x.today.weight)} ${x.unit}` : '')
+  const rowText = row => (row.w > 0 ? `${fmtNum(row.w)} × ${reps(row.r)}` : reps(row.r)) + (row.rir != null ? ` (${t('RIR {0}', fmtNum(row.rir))})` : '')
+  return <>
+    <h3 style={{ marginBottom: 2 }}>{t('Why these numbers')}</h3>
+    {ex && <div className={'muted small ' + exerciseNameClass(ex)} style={{ marginBottom: 12 }}>{exerciseNameFor(ex)}</div>}
+    <div className="list">
+      <div className="item"><div className="grow"><div className="ss">{t('Today')}</div><div className="tt nocap">{today}</div></div></div>
+      <div className="item"><div className="grow">
+        <div className="ss">{t('Rule')}</div>
+        <div className="tt">{t(x.label)}{x.range ? ' · ' + t('{0}–{1} reps', reps(x.range.from), reps(x.range.to)) : ''}</div>
+        {x.desc && <div className="small dim" style={{ marginTop: 3 }}>{t(x.desc)}</div>}
+      </div></div>
+    </div>
+    <h4 className="sec">{t('Why')}</h4>
+    <div className="list">
+      <div className="item"><Icon name="lightbulb" style={{ color: 'var(--acc)', flex: 'none' }} /><div className="grow">{t(...x.why)}</div></div>
+      {x.facts.map((f, i) => <div key={i} className="item"><div className="grow small">{t(...f)}</div></div>)}
+    </div>
+    <h4 className="sec">{x.sessions.length ? t('From your history') : t('No sessions logged yet')}</h4>
+    {x.sessions.length > 0 && <div className="list">
+      {x.sessions.map(s => <div key={s.d} className="item" style={{ alignItems: 'flex-start' }}>
+        <div className="grow">
+          <div className="tt">{fmtDate(s.d, true)}</div>
+          <div className="ss nocap">{x.mode === 'time'
+            ? (s.held || []).map(h => fmtNum(h) + 's').join('  ·  ')
+            : s.rows.map(rowText).join('  ·  ')}</div>
+          {x.mode !== 'time' && s.goal > 0 && <div className="small dim" style={{ marginTop: 3 }}>{t('Target {0} reps', reps(s.goal))}</div>}
+        </div>
+        <span className={'tag pill' + (s.ok ? ' acc' : '')} style={{ whiteSpace: 'nowrap' }}>{s.ok ? t('Hit') : t('Short')}</span>
+      </div>)}
+    </div>}
+  </>
+}
+export const planExplainSheet = entryIdx => ui().openSheet(() => <PlanExplain entryIdx={entryIdx} />)
 
 /* ============================ add to routine ============================ */
 function AddToRoutine({ ex, close }) {

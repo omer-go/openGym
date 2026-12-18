@@ -23,7 +23,7 @@ import { Button, Check, NumberField, Stepper } from './ui.jsx'
 // block uses (`propsFor`), so the sets it writes are a superset's sets. An exercise's photo opens
 // how it is done; its name what you can do to it in the combo: swap it, or take it out. Add exercise under the
 // list puts one more in, in every round.
-export default function ComboCard({ entries, unit, meta, propsFor, onShowAll, onUnpair, onRemove, onAdd, inert = false }) {
+export default function ComboCard({ entries, unit, meta, propsFor, onShowAll, onUnpair, onRemove, onAdd, onReplace, inert = false }) {
   const S = useStore(s => s.S)
   const timer = useUI(s => s.timer)
   const working = useUI(s => s.work)
@@ -40,6 +40,8 @@ export default function ComboCard({ entries, unit, meta, propsFor, onShowAll, on
     onAdd && { icon: 'plus', label: t('Add exercise'), onClick: onAdd },
     { icon: 'list', label: t('Show every exercise'), onClick: onShowAll },
     { icon: 'link', label: t('Unpair'), onClick: onUnpair },
+    // The combo traded for a single exercise in its place (Workout.jsx replaceCombo).
+    onReplace && { icon: 'swap', label: t('Replace with one exercise'), sub: t('One exercise in place of the combo'), onClick: onReplace },
     onRemove && { icon: 'trash', label: t('Remove combo'), onClick: onRemove, danger: true },
   ].filter(Boolean) }] })
   const exerciseMenu = (idx, ex) => {

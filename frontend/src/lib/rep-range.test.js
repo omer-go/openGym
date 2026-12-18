@@ -6,15 +6,20 @@ describe('pickTopReps', () => {
     expect(pickTopReps(12, { reps: 10, repsMin: 8 })).toEqual({ reps: 12, repsMin: 8 })
   })
   it('takes the floor down with a top picked under it, the range as wide as it was', () => {
-    // A per-side 16–22 switched off: picking 11 gave 17 before.
-    expect(pickTopReps(11, { reps: 22, repsMin: 16 })).toEqual({ reps: 11, repsMin: 5 })
+    // A per-side 16–22 switched off: picking 11 gave 17 before; as wide as it was, 5–11 — but
+    // the floor stays within two thirds of the top.
+    expect(pickTopReps(11, { reps: 22, repsMin: 16 })).toEqual({ reps: 11, repsMin: 8 })
     expect(pickTopReps(8, { reps: 12, repsMin: 10 })).toEqual({ reps: 8, repsMin: 6 })
   })
   it('a top picked at the floor moves it too', () => {
     expect(pickTopReps(10, { reps: 12, repsMin: 10 })).toEqual({ reps: 10, repsMin: 8 })
   })
   it('keeps an even stride for a per-side range', () => {
-    expect(pickTopReps(12, { reps: 24, repsMin: 18 }, 2)).toEqual({ reps: 12, repsMin: 6 })
+    expect(pickTopReps(12, { reps: 24, repsMin: 18 }, 2)).toEqual({ reps: 12, repsMin: 8 })
+  })
+  it('a wide range does not drag the floor far under the reps picked (10 over 10–15 is 7–10, not 5–10)', () => {
+    expect(pickTopReps(10, { reps: 15, repsMin: 10 })).toEqual({ reps: 10, repsMin: 7 })
+    expect(pickTopReps(10, { reps: 20, repsMin: 12 })).toEqual({ reps: 10, repsMin: 7 })
   })
   it('without a floor, the default one', () => {
     expect(pickTopReps(12, {})).toEqual({ reps: 12, repsMin: 10 })

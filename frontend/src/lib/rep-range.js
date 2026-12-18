@@ -20,7 +20,10 @@ export function pickTopReps(reps, { reps: top, repsMin } = {}, stride = 1) {
   const lower = positiveInt(repsMin, 0)
   if (!lower || lower < upper) return normalizeRepRange(upper, lower || undefined, step)
   const width = Math.max(step, positiveInt(top, lower + step) - lower)
-  return normalizeRepRange(upper, Math.max(step, upper - width), step)
+  // But never under two thirds of the top: a wide range kept as wide sent the floor far below
+  // what was picked (10 over 10–15 read as 5–10, and a raise then went back to 5 reps).
+  const near = align(Math.ceil((upper * 2) / 3), step)
+  return normalizeRepRange(upper, Math.max(step, upper - width, Math.min(near, upper - step)), step)
 }
 
 /**
