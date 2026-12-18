@@ -37,6 +37,7 @@ import { doneUnits, workoutDuration, workoutVolume } from '../lib/history.js'
 import { Thumb } from './Media.jsx'
 import ComboSlot from './ComboSlot.jsx'
 import { comboSlots } from '../lib/combo.js'
+import { aheadReps } from '../lib/plan-explain.js'
 import SwipeCards from './SwipeCards.jsx'
 import Equivalents from './Equivalents.jsx'
 import { equivalentsOf } from '../lib/equivalents.js'
@@ -496,8 +497,11 @@ const exCount = days => days.reduce((n, d) => n + comboSlots(d.entries).length, 
 /** One lift of a day ahead: its group, sets × reps, and the weight. */
 function AheadRow({ S, e }) {
   const ex = exOr(e.id), work = e.sets.filter(x => !isWarmupRow(x))
-  const reps = e.target?.repsMin > 0 && e.target.repsMin < e.target.reps ? `${e.target.repsMin}–${e.target.reps}` : e.target?.reps ?? ''
-  const how = e.target?.sec ? `${work.length} × ${fmtNum(e.target.sec)}s` : `${work.length} × ${reps}`
+  // What the session asks, and the plan's range beside it when the rule narrowed it to one count
+  // (lib/plan-explain.js aheadReps): "3 × 11 · plan 8–12", never the floor glued to the aim.
+  const reps = aheadReps(e)
+  const how = e.target?.sec ? `${work.length} × ${fmtNum(e.target.sec)}s`
+    : `${work.length} × ${reps.today}` + (reps.plan ? ' · ' + t('plan {0}', reps.plan) : '')
   const w = work.find(x => x.w > 0)?.w
   const what = e.gen?.k ? t(e.gen.k === 'cardio' ? 'Cardio' : 'Stretching') : `${groupOf(e)} · ${how}` + (w ? ` · ${fmtNum(w)} ${S.unit}` : '')
   return <div className="item">

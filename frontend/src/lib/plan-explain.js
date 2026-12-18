@@ -66,3 +66,23 @@ export function explainPlan(H, entry, routine = null, n = 3) {
     })),
   }
 }
+
+/**
+ * The reps a planned day's row shows (components/Program.jsx AheadRow): what the session asks,
+ * and the plan's range beside it when that is not the same thing. `today` is one count once the
+ * progression rule decided the reps (entry.plan.reps: an aim, a raise back to the bottom, a
+ * target every set can make), or the plan's whole range when it decided none. `plan` is the
+ * plan's range, only when `today` is a single count inside it. Glued together before, the plan's
+ * floor and today's aim read as a new range: 8–11 for "aim for 11" on an 8–12 plan.
+ */
+export function aheadReps(entry) {
+  const target = entry?.target || {}
+  const planned = entry?.planned || {}
+  const top = planned.reps ?? target.reps
+  const floor = planned.reps != null ? planned.repsMin : target.repsMin
+  const range = floor > 0 && top > floor ? `${floor}–${top}` : top != null ? String(top) : ''
+  const decided = entry?.plan?.reps != null && target.reps != null
+  if (!decided) return { today: range, plan: null }
+  const today = String(target.reps)
+  return { today, plan: today === range ? null : range }
+}

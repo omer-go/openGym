@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { explainPlan } from './plan-explain.js'
+import { explainPlan, aheadReps } from './plan-explain.js'
 import { buildPlannedEntry } from './session-start.js'
 
 // A cable overhead extension at 80 lb for 15, then 10 at the limit: the next session asks 12 of
@@ -45,5 +45,24 @@ describe('explainPlan', () => {
   it('is null for an entry no rule decided', () => {
     expect(explainPlan(H, { id: ID, target: cfg, plan: null })).toBe(null)
     expect(explainPlan(H, { id: ID, target: cfg, plan: { policy: 'off', kind: 'off' } })).toBe(null)
+  })
+})
+
+describe('aheadReps', () => {
+  const entry = (target, planned, plan) => ({ id: ID, target, planned, plan })
+  it('shows the plan\'s range when the rule decided no reps (nothing logged yet)', () => {
+    expect(aheadReps(entry({ reps: 12, repsMin: 8 }, { sets: 3, reps: 12, repsMin: 8 }, { kind: 'first' }))).toEqual({ today: '8–12', plan: null })
+  })
+  it('shows today\'s aim with the plan beside it, not the floor glued to the aim', () => {
+    expect(aheadReps(entry({ reps: 11, repsMin: 8 }, { sets: 3, reps: 12, repsMin: 8 }, { kind: 'hold', reps: 11 }))).toEqual({ today: '11', plan: '8–12' })
+  })
+  it('a raise back to the bottom reads as that count, with the plan', () => {
+    expect(aheadReps(entry({ reps: 6, repsMin: 6 }, { sets: 3, reps: 8, repsMin: 6 }, { kind: 'up', reps: 6 }))).toEqual({ today: '6', plan: '6–8' })
+  })
+  it('a plan without a range that today matches says it once', () => {
+    expect(aheadReps(entry({ reps: 5 }, { sets: 3, reps: 5 }, { kind: 'up', reps: 5 }))).toEqual({ today: '5', plan: null })
+  })
+  it('an entry built before plans were stamped reads its own target', () => {
+    expect(aheadReps(entry({ reps: 12, repsMin: 8 }, undefined, null))).toEqual({ today: '8–12', plan: null })
   })
 })
