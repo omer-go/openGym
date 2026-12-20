@@ -188,3 +188,14 @@ describe('cues and walking', () => {
     expect(walkingWeek({}, now)).toEqual({ minutes: 0, goal: 0 })
   })
 })
+
+describe('equipment', () => {
+  // A commercial gym without bands: every lift of every phase must be doable there, so the
+  // equipment filter never has to swap one (and with it, the guarantee of what is kept out).
+  const GYM = ['assisted', 'barbell', 'bench', 'cable', 'dumbbell', 'ez barbell', 'leverage machine', 'olympic barbell', 'pull-up bar', 'rope', 'sled machine', 'smith machine', 'trap bar']
+  it('every lift of every phase is available in a gym with no bands', async () => {
+    const { eqAvailable } = await import('./equipment.js')
+    const { EXIDX } = await import('./exercises.js')
+    for (const p of PHASES) for (const id of phaseLifts(p)) expect(eqAvailable(GYM, EXIDX[id]), p + ' ' + EXIDX[id].n).toBe(true)
+  })
+})

@@ -8,7 +8,7 @@
 //
 // The phases, in order (PHASES):
 //   reconnect   breathing, pelvic floor, bridges; until cleared to exercise
-//   rebuild     body weight, bands and light machines, deep core; 4 weeks
+//   rebuild     body weight, cables and light machines, deep core; 4 weeks
 //   strengthen  dumbbells and machines, full body A / B; 6 weeks
 //   tone        lower / upper / glutes, open-ended
 //
@@ -27,7 +27,7 @@ export const PHASES = ['reconnect', 'rebuild', 'strengthen', 'tone']
 /** Each phase: its name and one line (English, i18n keys where shown), its weeks (0: no end of its own) and the walking minutes a week it aims for. */
 export const PHASE = {
   reconnect: { n: 'Reconnect', sub: 'Breathing, pelvic floor, walks', weeks: 0, walk: 60 },
-  rebuild: { n: 'Rebuild', sub: 'Body weight and bands, deep core', weeks: 4, walk: 90 },
+  rebuild: { n: 'Rebuild', sub: 'Body weight and light machines, deep core', weeks: 4, walk: 90 },
   strengthen: { n: 'Strengthen', sub: 'Dumbbells and machines, full body', weeks: 6, walk: 120 },
   tone: { n: 'Tone & strength', sub: 'Lower, upper and glutes', weeks: 0, walk: 150 },
 }
@@ -120,7 +120,7 @@ const ROUTINES = {
       ['3147', 2, 10], // pelvic tilt
       ['9969', 2, 10], // heel slide
       ['3013', 2, 10], // glute bridge on the floor
-      ['2150', 2, 12], // band clam
+      ['3035', 2, 10], // bent knee lifted to the side, on hands and knees
       ['1241', 2, 8], // bird dog
       ['4580', 1, 10], // cat cow
     ]],
@@ -131,14 +131,14 @@ const ROUTINES = {
       ['2072', 2, 15], // hip thrust, body weight
       ['0861', 2, 12], // seated cable row
       ['0405', 2, 12], // seated dumbbell press
-      ['6607', 2, 10], // band lateral walk
+      ['0597', 2, 12], // seated hip abduction machine
       ['0276', 2, 8], // dead bug
     ]],
     ['rebuild-b', 'Full Body B', 'figureStrength', [
       ['0431', 2, 10], // step-up
       ['3335', 2, 15], // dumbbell glute bridge
       ['1047', 2, 12], // close-grip pulldown
-      ['5607', 2, 15], // band face pull
+      ['0233', 2, 15], // cable rear delt row, rope
       ['3034', 2, 12], // kneeling kickback
       ['1241', 2, 10], // bird dog
       ['3147', 2, 12], // pelvic tilt
@@ -201,19 +201,18 @@ const CUES = {
   3147: 'Breathe out, flatten the lower back to the floor, hold two seconds.',
   9969: 'Keep the lower back still as the heel slides out. Breathe out on the way.',
   3013: 'Breathe out as you lift. Ribs down, squeeze the glutes at the top.',
-  2150: 'Hips stacked, feet together. Open the knee without rolling back.',
+  3035: 'On hands and knees, lift the bent knee out to the side. Keep the hips level.',
   1241: 'Reach long, not high. Hips level, breathe out as you reach.',
   4580: 'Move slowly with the breath, one vertebra at a time.',
   3692: 'Sit back to the box, chest up. Breathe out as you stand.',
   2072: 'Breathe out as you lift. Ribs down, squeeze at the top.',
   '0861': 'Sit tall, pull the elbows back, shoulders away from the ears.',
   '0405': 'Ribs down, no arching. Breathe out as you press.',
-  6607: 'Small steps, knees pushed out, tension on the band the whole way.',
   '0276': 'Lower back stays on the floor. Breathe out as arm and leg reach away.',
   '0431': 'Whole foot on the step, push through the heel, lower slowly.',
   3335: 'Breathe out as you lift. Chin tucked, squeeze at the top.',
   1047: 'Pull the elbows to your sides, chest up, no leaning back.',
-  5607: 'Pull to the eyes, elbows high, squeeze the shoulder blades.',
+  '0233': 'Pull the rope to the chest, elbows high and wide, squeeze the shoulder blades.',
   3034: 'Hips square to the floor. Lift from the glute, not the lower back.',
   1760: 'Elbows inside the knees, chest up. Breathe out as you stand.',
   1459: 'Soft knees, push the hips back, dumbbells close to the legs.',
