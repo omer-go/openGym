@@ -41,6 +41,7 @@ import { aheadReps } from '../lib/plan-explain.js'
 import SwipeCards from './SwipeCards.jsx'
 import Equivalents from './Equivalents.jsx'
 import { equivalentsOf } from '../lib/equivalents.js'
+import { WomensPrograms } from './Womens.jsx'
 import { setPaceOf } from '../lib/pace.js'
 import { ownRest, restRangeOf } from '../lib/engine.js'
 import { fmtDuration } from '../lib/duration.js'
@@ -798,6 +799,7 @@ export function ProgramMode() {
     </div>
     <h4 className="sec" style={{ marginTop: 18 }}>{t('Choose a program')}</h4>
     <TemplateList days={S.goals?.days || PLAN_DEFAULTS.days} />
+    <WomensPrograms />
     <p className="sect-f">{t('No calendar until a program runs. Your fixed week or rotation stays in charge meanwhile.')}</p>
   </>
 }

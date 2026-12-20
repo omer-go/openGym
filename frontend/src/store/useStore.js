@@ -118,6 +118,8 @@ export const DEF = {
   goals: { byGroup: {}, days: 4 },
   // The program running, if any (lib/program.js): { template, days, startedAt, weeks }.
   program: null,
+  // The women's program running, if any (lib/womens.js): { phase, phaseAt, days, intake, checkins, routineIds }.
+  women: null,
   // List and Compact fold a finished exercise into one line (Settings → Workout; #241). The
   // workout's Layout menu can flip it for the running session (s.active.collapseCompleted).
   collapseCompleted: false,

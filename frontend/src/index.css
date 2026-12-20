@@ -2601,3 +2601,22 @@ button.cb-pic,button.cb-name{cursor:pointer}
 .plan-swap-at{font-size:11px;color:var(--label-3);min-width:34px;text-align:center;font-variant-numeric:tabular-nums}
 .plan-swap-all{gap:10px;color:var(--acc);min-height:44px!important}
 .plan-swap-all .icn{flex:none}
+
+/* ---- women's programs (components/Womens.jsx) ---- */
+.wm-dots{display:flex;gap:4px;margin:0 0 10px}
+.wm-dots i{flex:1;height:3px;border-radius:2px;background:var(--surface-3)}
+.wm-dots i.on{background:var(--acc)}
+.wm-how{display:flex;gap:10px;margin-top:12px}
+.wm-how .thumb{width:84px;height:84px;border-radius:var(--r-lg)}
+.wm-phases{display:grid;gap:6px}
+.wm-phase{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:var(--r);background:var(--surface-2)}
+.wm-phase>b{flex:none;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:12px;background:var(--surface-3)}
+.wm-phase.now{box-shadow:inset 0 0 0 1.5px var(--acc)}
+.wm-phase.now>b{background:var(--acc);color:var(--on-acc)}
+.wm-phase.past{opacity:.55}
+.wm-tag{color:var(--acc);background:var(--acc-soft)}
+.wm-bar{height:5px;border-radius:3px;background:var(--surface-3);overflow:hidden;margin-bottom:12px}
+.wm-bar i{display:block;height:100%;background:var(--acc)}
+.wm-stack{display:flex;flex:none}
+.wm-stack .thumb{width:40px;height:40px}
+.wm-stack .thumb+.thumb{margin-inline-start:-14px}

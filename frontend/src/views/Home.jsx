@@ -15,6 +15,8 @@ import { dayNoteOf } from '../lib/day-notes.js'
 import { GEN_NAME } from '../lib/generate.js'
 import { KIND_COLOR, workoutsOn } from '../lib/workout-kind.js'
 import { NextDayCard, PlannedOn, WeekGoalCard, PROGRAM_SHORT } from '../components/Program.jsx'
+import { WomensCard } from '../components/Womens.jsx'
+import { PHASE } from '../lib/womens.js'
 import { programLayout, programWeek } from '../lib/program.js'
 import { PLAN_VIEW_KEY } from './Plan.jsx'
 
@@ -113,6 +115,9 @@ export default function Home() {
   const wkEnd = new Date(wkStart); wkEnd.setDate(wkStart.getDate() + 6)
   const wkLabel = weekOffset === 0 ? t('This week') : `${wkStart.getDate()} ${wkStart.toLocaleDateString(dateLocale(), { month: 'short' })} – ${wkEnd.getDate()} ${wkEnd.toLocaleDateString(dateLocale(), { month: 'short' })}`
   const editingSaved = !!S.active?.editingWorkoutId
+  // A women's program (lib/womens.js) has Home's next-workout card to itself; `gentle` until its last phase.
+  const womens = !!PHASE[S.women?.phase]
+  const gentle = womens && S.women.phase !== 'tone'
   const openPrograms = () => {
     try { localStorage.setItem(PLAN_VIEW_KEY, 'schedule') } catch { /* the view just isn't remembered */ }
     nav('/plan', { state: { programs: true } })
@@ -155,12 +160,13 @@ export default function Home() {
       </div>
     </div> : <>
     {/* The next day: the program's, or the one-tap day the week's goal needs most (lib/program.js). */}
-    <NextDayCard onPrograms={openPrograms} />
+    {womens ? <WomensCard /> : <NextDayCard onPrograms={openPrograms} />}
     <div className="card">
       <h2 style={{ marginBottom: 10 }}>{t('Start workout')}</h2>
       <div className="gen-grid">
         {/* The program's next day under its own tile is that day, the one the card above starts. */}
-        {GEN_TILES.map(({ type, glyph, what }) => next?.type === type
+        {/* A one-tap day ends on crunches and may jump: not offered before the last phase (lib/womens.js). */}
+        {!gentle && GEN_TILES.map(({ type, glyph, what }) => next?.type === type
           ? tile(type, glyphOf(glyph), t(GEN_NAME[type]), t('Next program day'), () => startGenerated(type, next.k))
           : tile(type, glyphOf(glyph), t(GEN_NAME[type]), t(what), () => startGenerated(type)))}
         {tile('free', 'shuffle', t('Freestyle'), t('Pick exercises as you go'), () => startFlow([]))}
@@ -168,6 +174,6 @@ export default function Home() {
       </div>
     </div>
     </>}
-    <WeekGoalCard />
+    {!gentle && <WeekGoalCard />}
   </div>
 }
