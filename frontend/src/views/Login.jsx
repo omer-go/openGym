@@ -11,12 +11,22 @@ import { Button, Segmented } from '../components/ui.jsx'
 import { askAddDeviceData } from '../sheets.jsx'
 import { passwordOn, PasswordRegisterForm, openPasswordSignIn } from '../components/PasswordAuth.jsx'
 import { openDeviceLinkRedeem } from '../components/Passkeys.jsx'
+import { applyGym, parseInvite } from '../lib/invite-link.js'
 
-function RegisterSheet({ close }) {
+// An invite link's gym (lib/invite-link.js) becomes the new profile's equipment, before the
+// first push, so it is in the account from the start. The link is spent: back to the home route.
+export function landInvite(invite) {
+  if (!invite) return
+  if (invite.equipment.length) useStore.getState().update(s => { applyGym(s, invite.equipment, t('My gym')) })
+  if (parseInvite(location.hash)) location.hash = '#/home'
+  return invite.equipment.length > 0
+}
+
+function RegisterSheet({ close, invite }) {
   const { setUser, pushState, pullState, loadConfig } = useStore()
   const config = useStore(s => s.config)
   const [name, setName] = useState('')
-  const [code, setCode] = useState('')
+  const [code, setCode] = useState(invite?.code || '')
   const inviteOnly = !!config?.invite_only
   // A password is offered only where the instance allows it (#118), and is the only choice in a
   // browser that cannot make a passkey. Where both work, the passkey stays the first one.
@@ -34,7 +44,9 @@ function RegisterSheet({ close }) {
     try {
       const u = await passkeyRegister(n, code.trim())
       setUser(u); close()
-      if (hasData(useStore.getState().S)) { await pushState(); useUI.getState().toast(t('Profile created, and this device’s data moved into it')) }
+      const mine = hasData(useStore.getState().S)
+      if (landInvite(invite) && !mine) { await pushState(); useUI.getState().toast(t('Welcome, {0}', u.name)) }
+      else if (mine) { await pushState(); useUI.getState().toast(t('Profile created, and this device’s data moved into it')) }
       else { await pullState(); useUI.getState().toast(t('Welcome, {0}', u.name)) }
     } catch (e) { if (e.name !== 'NotAllowedError' && e.name !== 'AbortError') useUI.getState().toast(passkeyError(e, t('Registration failed'))) }
   }
@@ -47,7 +59,7 @@ function RegisterSheet({ close }) {
     <h3>{t('Create your profile')}</h3>
     {choose}
     <div className="muted small" style={{ marginBottom: 14 }}>{t('Pick a name and a password. You sign in with both.')}</div>
-    <PasswordRegisterForm close={close} inviteOnly={inviteOnly} name={name} setName={setName} code={code} setCode={setCode} />
+    <PasswordRegisterForm close={close} inviteOnly={inviteOnly} name={name} setName={setName} code={code} setCode={setCode} landed={() => landInvite(invite)} />
   </>
   return <>
     <h3>{t('Create your profile')}</h3>
@@ -70,7 +82,11 @@ export default function Login() {
   const config = useStore(s => s.config)
   const canGuest = guestAllowed(config)
   const pwOn = passwordOn(config)
-  const register = () => useUI.getState().openSheet(close => <RegisterSheet close={close} />)
+  // Arrived by an invite link: the sign-up sheet opens itself with the code already in it.
+  const [invite] = useState(() => (DEMO ? null : parseInvite(location.hash)))
+  const register = () => useUI.getState().openSheet(close => <RegisterSheet close={close} invite={invite} />)
+  const opened = useRef(false)   // once, also where React runs an effect twice in development
+  useEffect(() => { if (invite && !opened.current) { opened.current = true; register() } }, [])   // eslint-disable-line react-hooks/exhaustive-deps
   const signIn = async () => {
     try { const u = await passkeyLogin(); setUser(u, { adopt: true }); await adoptProfile(askAddDeviceData); useUI.getState().toast(t('Welcome back, {0}', u.name)) }
     catch (e) { if (e.name !== 'NotAllowedError' && e.name !== 'AbortError') useUI.getState().toast(passkeyError(e, t('Sign-in failed'))) }

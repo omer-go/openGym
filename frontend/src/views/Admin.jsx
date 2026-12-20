@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { inviteLink } from '../lib/invite-link.js'
+import { profileEquipment } from '../lib/equipment.js'
 import { useNavigate } from 'react-router-dom'
 import { useStore } from '../store/useStore.js'
 import { useUI } from '../store/useUI.js'
@@ -162,6 +164,14 @@ function InvitesCard({ invites, reload, inviteOnly }) {
       .then(() => { toast('Code revoked'); reload() }).catch(e => toast(e.message))
   })
   const copy = code => { navigator.clipboard?.writeText(code).catch(() => {}); toast('Copied ' + code) }
+  // The code as a link that opens sign-up with it filled in (lib/invite-link.js). It carries the
+  // admin's own active equipment profile, so the person invited starts with the same gym.
+  const copyLink = code => {
+    const S = useStore.getState().S
+    const gym = (S.equipProfiles || []).find(p => p.id === S.activeEquipId)
+    navigator.clipboard?.writeText(inviteLink(location.origin, code, gym && profileEquipment(gym))).catch(() => {})
+    toast(gym ? 'Invite link copied, with the equipment of "' + gym.name + '"' : 'Invite link copied')
+  }
   const open = (invites || []).filter(i => !i.usedBy)
   const used = (invites || []).filter(i => i.usedBy)
   return <div className="card">
@@ -178,6 +188,7 @@ function InvitesCard({ invites, reload, inviteOnly }) {
         <button className="adm-code" onClick={() => copy(i.code)} aria-label={'copy ' + i.code}>{i.code}</button>
         <div className="row" style={{ gap: 4 }}>
           <button className="iconbtn adm-iconbtn" onClick={() => copy(i.code)} aria-label="copy"><Icon name="copy" /></button>
+          <button className="iconbtn adm-iconbtn" onClick={() => copyLink(i.code)} aria-label="copy invite link"><Icon name="link" /></button>
           <button className="iconbtn adm-iconbtn" style={{ color: 'var(--red)' }} onClick={() => revoke(i.code)} aria-label="revoke"><Icon name="trash" /></button>
         </div>
       </div>)}
