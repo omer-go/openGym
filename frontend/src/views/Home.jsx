@@ -15,14 +15,15 @@ import { dayNoteOf } from '../lib/day-notes.js'
 import { GEN_NAME } from '../lib/generate.js'
 import { KIND_COLOR, workoutsOn } from '../lib/workout-kind.js'
 import { NextDayCard, PlannedOn, WeekGoalCard, PROGRAM_SHORT } from '../components/Program.jsx'
-import { WomensCard } from '../components/Womens.jsx'
+import { WomensCard, WomensHabits } from '../components/Womens.jsx'
 import { PHASE } from '../lib/womens.js'
 import { programLayout, programWeek } from '../lib/program.js'
 import { PLAN_VIEW_KEY } from './Plan.jsx'
 
 // A day's label in the week strip: the day type, short, or the routine's own name.
 const SHORT = { full: 'Full', pull: 'Pull', push: 'Push', legs: 'Legs', free: 'Free' }
-const shortName = ({ w, kind }) => (kind === 'routine' ? w.name || t('Routine') : t(SHORT[kind]))
+// A logged walk (lib/womens.js walkWorkout) is named, not called freestyle.
+const shortName = ({ w, kind }) => (w.walk ? t('Walk') : kind === 'routine' ? w.name || t('Routine') : t(SHORT[kind]))
 
 // The four one-tap tiles (lib/generate.js): a session built from the muscles trained least lately.
 const GEN_TILES = [
@@ -174,6 +175,7 @@ export default function Home() {
       </div>
     </div>
     </>}
+    {womens && <WomensHabits />}
     {!gentle && <WeekGoalCard />}
   </div>
 }

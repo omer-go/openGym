@@ -27,6 +27,8 @@ import {
 } from '../lib/effort.js'
 import { anchorsByWorkout, resolveSetRir } from '../lib/recovery.js'
 import { Button, Segmented, SelectRow } from '../components/ui.jsx'
+import { trendLine } from '../components/Womens.jsx'
+import { weightTrend } from '../lib/weight-trend.js'
 import CoverageStrip, { shown } from '../components/CoverageStrip.jsx'
 import { weeklyTargets } from '../lib/goals.js'
 import { groupSplitPerWeek, groupSetsOfWeeklyPlan, splitTotals, roundSplit, partSplitOf, partGoalOf, partSets, helpedPartOf, GROUP_PARTS, SHOWN_PARTS } from '../lib/coverage.js'
@@ -784,6 +786,8 @@ export default function Stats() {
           <Segmented className="seg-range" value={range} onChange={setRange}
             options={rangeOptions()} />
           <div className="chart"><LineChart points={bwPts} h={160} unit={S.unit} goal={S.targetW} /></div>
+          {/* Where the weigh-ins are heading, a week at a time (lib/weight-trend.js). */}
+          {S.bodyweight.length > 0 && <div className="small muted" style={{ marginTop: 6 }} data-weight-trend>{trendLine(weightTrend(S.bodyweight, { unit: S.unit, breastfeeding: !!S.women?.intake?.breastfeeding, target: S.targetW }), S.unit)}</div>}
           {/* every weigh-in, week by week with its average (Discord 'Weight') */}
           {S.bodyweight.length > 0 && <div className="row" style={{ justifyContent: 'flex-end', marginTop: 4 }}>
             <Button size="sm" variant="ghost" trailingIcon="chevronRight" onClick={weighInsSheet}>{t('All weigh-ins')}</Button>

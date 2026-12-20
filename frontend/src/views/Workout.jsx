@@ -32,7 +32,7 @@ import { withSessionRest, sessionConfig } from '../lib/generate.js'
 import { REST_MAX, fmtRest } from '../lib/duration.js'
 import { startFlow, addExerciseSheet, exConfigSheet, exerciseDetailSheet, finishWorkout, exitWorkoutEdit, workoutCompleteSheet, confirmSheet, exerciseNoteSheet, sessionNoteSheet, renameWorkoutSheet, swapActiveWorkoutExercise, quickSwapActiveWorkoutExercise, barWeightSheet, menuSheet, skipMenuItem, effortPickerSheet, exerciseHistorySheet, addRoutineToSessionSheet, finishWorkoutSheet, shuffleGenerated, comboBuilderSheet, planExplainSheet } from '../sheets.jsx'
 import { afterScrollRestore, scrollRestorePending } from '../components/Modals.jsx'
-import { effortColor } from '../lib/effort.js'
+import { effortColor, effortWord, effortInWords } from '../lib/effort.js'
 import Elapsed from '../components/Elapsed.jsx'
 import Icon from '../components/Icon.jsx'
 import { Button, Check, NumberField } from '../components/ui.jsx'
@@ -331,7 +331,7 @@ function ExerciseBlock({ entryIdx, compact, dense, editing, onToggle, onToggleSi
   // and `store` keeps whatever is typed on the half percent between 0 and 40.
   const inclineCol = cardio && (inclineFits(ex) || entry.sets.some(hasIncline))
     ? { f: 'incline', step: INCLINE_STEP, dec: true, opt: true, hd: t('Incline (%)'), store: clampIncline } : null
-  const col3 = cardio ? inclineCol : mode === 'reps' && eff ? { f: eff.f, eff: kind, hd: t(eff.hd) } : null
+  const col3 = cardio ? inclineCol : mode === 'reps' && eff ? { f: eff.f, eff: kind, hd: kind === 'rir' && effortInWords(S) ? t('Effort') : t(eff.hd) } : null
   // The effort column walks its own scale — see stepEffort. Weight and reps step up from 0
   // with no ceiling, as they always did.
   const bump = (s, i, col, dir) => {
@@ -515,8 +515,15 @@ function ExerciseBlock({ entryIdx, compact, dense, editing, onToggle, onToggleSi
       if (fresh && !fresh.done) onToggle(i)
     }
     const open = () => effortPickerSheet(col.eff, v, pickEffort)
+    // In words (lib/effort.js): the cell asks and answers in them, with no stepper to count on.
+    const words = col.eff === 'rir' && effortInWords(S)
     if (v == null) return (
-      <button className="effcell is-empty" aria-label={col.hd} onClick={open}>{col.hd}</button>
+      <button className="effcell is-empty" aria-label={col.hd} onClick={open}>{words ? t('Effort') : col.hd}</button>
+    )
+    if (words) return (
+      <div className="stp effcell-stp plain" style={{ color, borderColor: color, background: `color-mix(in srgb, ${color} 20%, var(--surface-2))` }}>
+        <button className="val" aria-label={t('Effort')} onClick={open} data-effort-word={effortWord(rir).key}>{t(effortWord(rir).n)}</button>
+      </div>
     )
     const step = dir => onField(i, col.f, stepEffort(col.eff, v, dir))
     return (

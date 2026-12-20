@@ -192,6 +192,20 @@ export const EFFORT_BANDS = [
   { rir: 3, max: 3.5, color: 'var(--green)', feel: 'Three more reps' },
   { rir: 4, max: Infinity, color: 'var(--acc-2)', feel: 'Easy, warm-up territory' }
 ]
+// Effort in three words, for someone who has never counted reps in reserve (`S.effortWords`,
+// with the RIR scale): each is logged as the RIR it stands for, so the colours, the charts and
+// the progression read it like any other rating. Hard sits at progression.js LIMIT_RIR: a set
+// that only just went.
+export const EFFORT_WORDS = [
+  { key: 'easy', rir: 4, n: 'Easy', feel: 'Could have done four or more' },
+  { key: 'ok', rir: 2, n: 'OK', feel: 'Two or three reps left' },
+  { key: 'hard', rir: 0.5, n: 'Hard', feel: 'Only just made the last rep' },
+]
+/** The word a rating reads as: Easy from 3 reps left, OK from 1.5, else Hard. null when unrated. */
+export const effortWord = rir => (rir == null ? null : EFFORT_WORDS[rir >= 3 ? 0 : rir >= 1.5 ? 1 : 2])
+/** Whether effort is asked in words: the switch is on and the scale is RIR. */
+export const effortInWords = S => !!S?.effortWords && effortOf(S) === 'rir'
+
 // The presets shown in the picker, hardest first — the order they read on the scale and the
 // order the colours run. `tail` is the collapsed top bucket ("4+"): its value is the floor it
 // stands for, so a tap logs a concrete 4, not a range nothing downstream could average.

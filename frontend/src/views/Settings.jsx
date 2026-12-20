@@ -1,3 +1,4 @@
+import { effortInWords } from '../lib/effort.js'
 import { useEffect, useRef, useState, forwardRef, useSyncExternalStore } from 'react'
 import { useNavigate, useParams, useLocation, Navigate } from 'react-router-dom'
 import { useStore, DEF, hasData } from '../store/useStore.js'
@@ -487,8 +488,8 @@ export default function Settings({ page = null, find = null, via = null }) {
         <Row icon="gauge" iconTint="var(--purple)" title={t('Effort per set')}>
           <button className="helpbtn" aria-label={t('What are RIR and RPE?')} onClick={effortHelpSheet}><Icon name="info" /></button>
           <Segmented className="seg-inline"
-            options={[{ value: 'none', label: t('Off') }, { value: 'rir', label: t('RIR') }, { value: 'rpe', label: t('RPE') }]}
-            value={effortOf(S)} onChange={v => update(s => { s.effort = v; delete s.showRir })} />
+            options={[{ value: 'none', label: t('Off') }, { value: 'words', label: t('Words') }, { value: 'rir', label: t('RIR') }, { value: 'rpe', label: t('RPE') }]}
+            value={effortInWords(S) ? 'words' : effortOf(S)} onChange={v => update(s => { s.effort = v === 'words' ? 'rir' : v; s.effortWords = v === 'words'; delete s.showRir })} />
         </Row>
         {/* The line under each exercise that the rows are held against (#173). Tapping the line in
             a workout switches it too; this is where the choice can be found without knowing that. */}

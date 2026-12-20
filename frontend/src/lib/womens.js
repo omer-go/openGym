@@ -19,8 +19,9 @@
 //
 // `S.women`: { phase, phaseAt, days, intake, checkins, routineIds }. `intake` is the setup's
 // answers: { born (ISO day), birth, cleared, symptoms, experience, breastfeeding }.
-import { uid, isoOf } from './format.js'
-import { EXIDX } from './exercises.js'
+import { uid, isoOf, startOfWeek, weekStartOf } from './format.js'
+import { EXIDX, isCardio } from './exercises.js'
+import { insertChronological } from './backfill.js'
 
 export const PHASES = ['reconnect', 'rebuild', 'strengthen', 'tone']
 /** Each phase: its name and one line (English, i18n keys where shown), its weeks (0: no end of its own) and the walking minutes a week it aims for. */
@@ -101,7 +102,9 @@ export function phaseStatus(S, today = isoOf(new Date())) {
   const kept = from !== w.phaseAt
   const weeks = w.phase === 'tone' ? 0 : kept || w.phase === 'reconnect' ? STAY_WEEKS : PHASE[w.phase].weeks
   const elapsed = Math.max(0, weeksBetween(from, today))
-  const since = d => (S.workouts || []).filter(x => typeof x?.d === 'string' && x.d >= d).length
+  // The phase's own workouts: a logged walk or a freestyle session is not one of them.
+  const own = new Set(w.routineIds || [])
+  const since = d => (S.workouts || []).filter(x => typeof x?.d === 'string' && x.d >= d && [].concat(x.routineIds ?? x.routineId ?? []).some(id => own.has(id))).length
   const need = w.phase === 'reconnect' ? 0 : weeks * Math.max(1, (w.days || 3) - 1)
   const left = Math.max(0, need - since(from))
   return { phase: w.phase, week: weeks ? Math.min(weeks, elapsed + 1) : elapsed + 1, weeks, done: since(w.phaseAt), left, due: weeks > 0 && elapsed >= weeks && left === 0 }
@@ -190,6 +193,49 @@ const ROUTINES = {
   ],
 }
 
+// One line of form for each lift, shown in the workout under its name (English, like a routine's
+// own notes). Until the last phase each also carries the stop sign.
+export const STOP = 'Stop if your belly domes or you feel pressure downward.'
+const CUES = {
+  8146: 'Breathe in wide into the ribs and let the pelvic floor drop; breathe out and gently lift it.',
+  3147: 'Breathe out, flatten the lower back to the floor, hold two seconds.',
+  9969: 'Keep the lower back still as the heel slides out. Breathe out on the way.',
+  3013: 'Breathe out as you lift. Ribs down, squeeze the glutes at the top.',
+  2150: 'Hips stacked, feet together. Open the knee without rolling back.',
+  1241: 'Reach long, not high. Hips level, breathe out as you reach.',
+  4580: 'Move slowly with the breath, one vertebra at a time.',
+  3692: 'Sit back to the box, chest up. Breathe out as you stand.',
+  2072: 'Breathe out as you lift. Ribs down, squeeze at the top.',
+  '0861': 'Sit tall, pull the elbows back, shoulders away from the ears.',
+  '0405': 'Ribs down, no arching. Breathe out as you press.',
+  6607: 'Small steps, knees pushed out, tension on the band the whole way.',
+  '0276': 'Lower back stays on the floor. Breathe out as arm and leg reach away.',
+  '0431': 'Whole foot on the step, push through the heel, lower slowly.',
+  3335: 'Breathe out as you lift. Chin tucked, squeeze at the top.',
+  1047: 'Pull the elbows to your sides, chest up, no leaning back.',
+  5607: 'Pull to the eyes, elbows high, squeeze the shoulder blades.',
+  3034: 'Hips square to the floor. Lift from the glute, not the lower back.',
+  1760: 'Elbows inside the knees, chest up. Breathe out as you stand.',
+  1459: 'Soft knees, push the hips back, dumbbells close to the legs.',
+  '0597': 'Sit tall, push out smoothly, come back slowly.',
+  1202: 'Press straight out and don\'t let the cable turn you.',
+  5121: 'Wide stance, toes out, knees over the toes. Breathe out as you stand.',
+  1060: 'Chin tucked, ribs down. Breathe out and squeeze at the top.',
+  '0599': 'Curl smoothly, lower for three seconds.',
+  '0294': 'Elbows by your sides, no swinging.',
+  2188: 'Elbows point up and stay still; lower behind the head slowly.',
+  2267: 'Feet shoulder width, lower under control, don\'t lock the knees.',
+  '0585': 'Pause at the top, lower slowly.',
+  '0598': 'Squeeze in smoothly, come back slowly.',
+  '0417': 'Up on the toes, pause, lower all the way.',
+  '0314': 'Shoulder blades together, lower to the chest, press up and in.',
+  '0395': 'Lift to shoulder height, lead with the elbows.',
+  2960: 'Front knee over the ankle, drop straight down, push through the front heel.',
+  5047: 'Hips forward and up, body in one line from knee to shoulder.',
+}
+/** The cue of a lift, with the stop sign while the phase is a gentle one; '' for a lift with none. */
+export const cueOf = (id, gentle = true) => (CUES[id] ? CUES[id] + (gentle ? ' ' + STOP : '') : '')
+
 // Names that load the belly wall or the pelvic floor too early: no lift of the first three phases
 // may match (womens.test.js holds the lists above to it).
 export const KEPT_OUT = /crunch|sit-?up|\bplank\b|leg raise|\bv-?up|jump|burpee|\brun\b|sprint|skip|hop\b|mountain climber|hanging|roll-?out|deadlift/i
@@ -210,8 +256,10 @@ const WEEKDAYS = { 2: [1, 4], 3: [1, 3, 5], 4: [1, 2, 4, 5] }
 export function buildPhase(phase, days = 3) {
   const src = ROUTINES[phase]
   if (!src) return null
+  // The cue rides on the routine's exercise as its note, which the workout shows under the name.
+  const gentle = phase !== 'tone'
   const routines = src.map(([, name, emoji, list]) => ({
-    id: uid(), name, emoji, ex: list.filter(([id]) => EXIDX[id]).map(([id, sets, reps]) => ({ id, sets, reps, weight: 0 })),
+    id: uid(), name, emoji, ex: list.filter(([id]) => EXIDX[id]).map(([id, sets, reps]) => ({ id, sets, reps, weight: 0, ...(cueOf(id, gentle) && { note: cueOf(id, gentle) }) })),
   }))
   const on = WEEKDAYS[WOMENS_DAYS.includes(days) ? days : 3]
   return { routines, schedule: on.map((day, k) => ({ day, routineId: routines[k % routines.length].id })) }
@@ -272,4 +320,33 @@ export function nextRoutine(S) {
   }
   const id = last ? ids[(ids.indexOf(last.id) + 1) % ids.length] : ids[0]
   return S.routines.find(r => r.id === id)
+}
+
+// ---------------------------------------------------------------- walking --
+/** The exercise a logged walk is filed under: brisk walking. */
+export const WALK_ID = '3004'
+
+/** A walk of `minutes` as a finished workout, done at `now`. */
+export function walkWorkout(minutes, now = Date.now()) {
+  const min = Math.max(1, Math.round(minutes))
+  return { id: uid(), d: isoOf(new Date(now)), start: now - min * 60000, end: now, routineIds: [], routineId: null, name: 'Walk', bw: null, prs: [], walk: true,
+    entries: [{ id: WALK_ID, mode: 'cardio', sets: [{ min, speed: 0, done: true }] }] }
+}
+
+/** `S` with a walk of `minutes` logged now. */
+export const logWalk = (S, minutes, now = Date.now()) => ({ ...S, workouts: insertChronological(S?.workouts || [], walkWorkout(minutes, now)) })
+
+/**
+ * Walking this calendar week: `{ minutes, goal }`. Every cardio set done counts, on a treadmill
+ * or in a workout as much as a logged walk; `goal` is the running phase's, 0 without one.
+ */
+export function walkingWeek(S, now = Date.now()) {
+  const today = isoOf(new Date(now))
+  const from = isoOf(startOfWeek(today, weekStartOf(S)))
+  let minutes = 0
+  for (const w of S?.workouts || []) {
+    if (typeof w?.d !== 'string' || w.d < from || w.d > today) continue
+    for (const e of w.entries || []) if (isCardio(e.id)) for (const set of e.sets || []) if (set.done !== false && Number(set.min) > 0) minutes += Number(set.min)
+  }
+  return { minutes: Math.round(minutes), goal: PHASE[S?.women?.phase]?.walk || 0 }
 }

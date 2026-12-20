@@ -9,7 +9,7 @@ import { capFirst, fmtDate, fmtDateRange, fmtNum, fmtPlate, exerciseNameText, fm
 import { lastEntryFor, setsRepsOf, bestWeightFor, bestWeightForEntry, buildSets, effectiveRoutineIds, workoutDay, workoutVolume, setsDone, setsDoneActive, setUnitsTotal, lastBW, sessionSections, setLabel, doneLine, defaultConfig, cleanupSg, modeOf, effortOf, EFFORT, capEffort, stepEffort, isBw, isPerSide, workSetsDone, applyIntensifierPlan, MAX_PLANNED_WARMUPS, NOTE_MAX } from './lib/history.js'
 import { usesBar, defaultBarWeight, hasBarOverride, isNoBar } from './lib/bar.js'
 import { PLATE_SIZES, pairsOf, ownsPlates, withPlatePairs, withStandardPlates, withLoadKind, loadKindFor, baseWeightFor, dropGrid } from './lib/plates.js'
-import { toScale, rirOf, EFFORT_PRESETS, effortColor } from './lib/effort.js'
+import { toScale, rirOf, EFFORT_PRESETS, effortColor, EFFORT_WORDS, effortWord, effortInWords } from './lib/effort.js'
 import { beep, vibrate } from './lib/sound.js'
 import { t, tn, dateLocale, instrFor, instrTranslated, descFor, exerciseNameFor, exerciseNameClass, getLang, useLang } from './lib/i18n.js'
 import { nav, closeThenNav, navToWorkout } from './lib/nav.js'
@@ -2421,6 +2421,24 @@ function EffortPicker({ kind, value, onPick, close }) {
   const commit = nv => { done.current = true; close(); onPick(nv) }
   const pick = rir => commit(toScale(kind, rir))
   const hd = EFFORT[kind].hd
+  // Three words instead of the scale (lib/effort.js effortInWords): one tap each, no exact field.
+  const words = useStore(s => effortInWords(s.S)) && kind === 'rir'
+  if (words) return <>
+    <h3 style={{ marginBottom: 10 }}>{t('How was that set?')}</h3>
+    <div className="list menu-list effpick" data-effort-words>
+      {EFFORT_WORDS.map(w => {
+        const on = effortWord(curRir) === w
+        return <div key={w.key} className={'item menu-item' + (on ? ' on' : '')} style={{ '--bc': effortColor(w.rir) }} data-effort-word={w.key}
+          {...tappable(() => pick(w.rir))}>
+          <span className="lrow-i effpick-n effpick-word" />
+          <div className="grow"><div className="tt">{t(w.n)}</div><div className="ss">{t(w.feel)}</div></div>
+          <span className={'menu-on' + (on ? ' is-on' : '')}><Icon name="check" /></span>
+        </div>
+      })}
+    </div>
+    {v != null && <><div style={{ height: 10 }} /><Button variant="ghost" className="dim" icon="xmark" onClick={() => commit(null)}>{t('Clear rating')}</Button></>}
+    <div style={{ height: 4 }} />
+  </>
   // Same list the ⋯ menus use: a tinted square with the value where the icon goes, the sentence
   // as the row title, a tick on the current one. The exact field is the app's own stepper,
   // tinted like the logged cell in the set row, so the sheet and the row read as one thing.

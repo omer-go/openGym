@@ -2620,3 +2620,7 @@ button.cb-pic,button.cb-name{cursor:pointer}
 .wm-stack{display:flex;flex:none}
 .wm-stack .thumb{width:40px;height:40px}
 .wm-stack .thumb+.thumb{margin-inline-start:-14px}
+.effpick.menu-list .menu-item .effpick-word{width:14px;min-width:14px;height:14px;border-radius:50%;background:var(--bc)}
+.wm-two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.wm-two .card{margin:0}
+.wm-big{font-size:22px;font-weight:600;line-height:1.2;margin-top:2px}

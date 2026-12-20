@@ -2,14 +2,15 @@ import { useMemo, useState } from 'react'
 import { useStore } from '../store/useStore.js'
 import { useUI } from '../store/useUI.js'
 import { t, tn, exerciseNameFor, exerciseNameClass } from '../lib/i18n.js'
-import { isoOf, todayISO } from '../lib/format.js'
+import { fmtNum, isoOf, todayISO } from '../lib/format.js'
+import { weightTrend } from '../lib/weight-trend.js'
 import { exOr, imgSrc } from '../lib/exercises.js'
 import {
   PHASES, PHASE, SYMPTOMS, WOMENS_DAYS, STAY_WEEKS, applyCheckin, applyPhase, buildPhase, checkinResult, endWomens,
-  needsPhysio, nextRoutine, phaseStatus, startPhase, weeksSince,
+  needsPhysio, nextRoutine, phaseStatus, startPhase, weeksSince, logWalk, walkingWeek,
 } from '../lib/womens.js'
 import { tappable } from '../lib/use-sheet-keyboard.js'
-import { startFlow, confirmSheet, menuSheet } from '../sheets.jsx'
+import { startFlow, confirmSheet, menuSheet, bwSheet } from '../sheets.jsx'
 import { Button, Check, Segmented, Stepper } from './ui.jsx'
 import { Thumb } from './Media.jsx'
 import Icon from './Icon.jsx'
@@ -98,6 +99,8 @@ function Setup({ postpartum, close }) {
     const go = () => {
       update(s => {
         s.body = figure; s.exFigure = figure
+        // A first-time lifter rates a set in words, not reps in reserve (lib/effort.js).
+        if (experience === 'new') { s.effort = 'rir'; s.effortWords = true }
         put(s, applyPhase({ ...s, women: s.women || null }, phase, { days, today, patch: { intake, checkins: [] } }))
       })
       ui().toast(t('Program started. Home shows your next workout.'))
@@ -272,5 +275,61 @@ export function WomensCard() {
     </div> : <div className="muted small">{t('This phase has no routines left. Set the program up again from Plan.')}</div>}
     {!st.due && st.weeks > 0 && st.week === st.weeks && st.left > 0 && <div className="muted small" style={{ marginTop: 10 }} data-checkin-left>{t('Workouts to go before the check-in: {0}.', st.left)}</div>}
     <div className="muted small" style={{ marginTop: 10 }}>{t('Walking goal in this phase: about {0} minutes a week.', p.walk)}</div>
+  </div>
+}
+
+/* ============================ walking and weight ============================ */
+
+const WALKS = [10, 20, 30, 45, 60]
+function WalkSheet({ close }) {
+  const [min, setMin] = useState(20)
+  const log = () => {
+    update(s => { s.workouts = logWalk(s, min).workouts })
+    close()
+    ui().toast(t('{0} min walk logged.', min))
+  }
+  return <>
+    <h3>{t('Log a walk')}</h3>
+    <div className="muted small" style={{ marginBottom: 12 }}>{t('Minutes walked today. Cardio you log in a workout counts too.')}</div>
+    <Segmented value={min} onChange={setMin} options={WALKS.map(n => ({ value: n, label: String(n) }))} />
+    <div style={{ height: 14 }} />
+    <Button variant="primary" onClick={log} data-log-walk>{t('Log {0} min', min)}</Button>
+  </>
+}
+export const walkSheet = () => ui().openSheet(close => <WalkSheet close={close} />)
+
+const PACE_TEXT = {
+  gentle: 'a gentle pace',
+  fast: 'faster than a gentle pace: eat a little more',
+  steady: 'holding steady',
+  up: 'going up',
+}
+/** The weight trend in a line: "−0.3 kg a week · a gentle pace", or what it still needs. */
+export function trendLine(trend, unit) {
+  if (!trend) return t('No weigh-in yet.')
+  if (trend.perWeek == null) return t('A few more weigh-ins show the trend.')
+  const n = Math.abs(trend.perWeek) < 0.05 ? '0' : (trend.perWeek > 0 ? '+' : '−') + fmtNum(Math.round(Math.abs(trend.perWeek) * 10) / 10)
+  return t('{0} {1} a week · {2}', n, unit, t(PACE_TEXT[trend.pace]))
+}
+
+/** Home, under the phase card: walking minutes this week against the phase's goal, and the weight trend. */
+export function WomensHabits() {
+  const S = useStore(s => s.S)
+  const walk = useMemo(() => walkingWeek(S), [S])
+  const trend = useMemo(() => weightTrend(S.bodyweight, { unit: S.unit, breastfeeding: !!S.women?.intake?.breastfeeding, target: S.targetW }), [S])
+  if (!S.women) return null
+  return <div className="wm-two">
+    <div className="card" data-womens-walk>
+      <div className="eyebrow">{t('Walking this week')}</div>
+      <div className="wm-big">{walk.minutes} <span className="muted">/ {walk.goal} {t('min')}</span></div>
+      <div className="wm-bar" style={{ margin: '8px 0' }} aria-hidden="true"><i style={{ width: Math.min(100, walk.goal ? Math.round(100 * walk.minutes / walk.goal) : 0) + '%' }} /></div>
+      <Button size="sm" variant="tinted" icon="plus" onClick={walkSheet}>{t('Log a walk')}</Button>
+    </div>
+    <div className="card" data-womens-weight>
+      <div className="eyebrow">{t('Weight · 7-day average')}</div>
+      <div className="wm-big">{trend ? fmtNum(Math.round(trend.avg * 10) / 10) : '–'} <span className="muted">{S.unit}</span></div>
+      <div className="small muted" style={{ margin: '6px 0 8px', color: trend?.pace === 'fast' ? 'var(--orange)' : trend?.pace === 'gentle' ? 'var(--green)' : undefined }} data-weight-pace={trend?.pace || ''}>{trendLine(trend, S.unit)}</div>
+      <Button size="sm" variant="tinted" icon="plus" onClick={() => bwSheet()}>{t('Weigh in')}</Button>
+    </div>
   </div>
 }

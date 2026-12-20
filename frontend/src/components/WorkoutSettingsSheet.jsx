@@ -1,3 +1,4 @@
+import { effortInWords } from '../lib/effort.js'
 import { useStore } from '../store/useStore.js'
 import { useUI } from '../store/useUI.js'
 import { t } from '../lib/i18n.js'
@@ -73,8 +74,8 @@ export function WorkoutSettings({ close }) {
       </Row>
       <Row icon="gauge" iconTint="var(--purple)" title={t('Effort per set')}>
         <Segmented className="seg-inline"
-          options={[{ value: 'none', label: t('Off') }, { value: 'rir', label: t('RIR') }, { value: 'rpe', label: t('RPE') }]}
-          value={effortOf(S)} onChange={v => update(s => { s.effort = v; delete s.showRir })} />
+          options={[{ value: 'none', label: t('Off') }, { value: 'words', label: t('Words') }, { value: 'rir', label: t('RIR') }, { value: 'rpe', label: t('RPE') }]}
+          value={effortInWords(S) ? 'words' : effortOf(S)} onChange={v => update(s => { s.effort = v === 'words' ? 'rir' : v; s.effortWords = v === 'words'; delete s.showRir })} />
       </Row>
       <Row icon="swap" iconTint="var(--indigo)" title={t('Swipe actions')} subtitle={t('Sets, routines and the loop: left removes, right copies')}>
         <Switch aria-label={t('Swipe actions')} checked={workoutControls(S).swipeSets}

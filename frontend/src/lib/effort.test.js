@@ -310,3 +310,19 @@ describe('estimated fallback resolver', () => {
     expect(hist.slice(1).every(b => b.n === 0)).toBe(true)
   })
 })
+
+describe('effort in three words', () => {
+  it('logs each word as the RIR it stands for and reads any rating back as a word', async () => {
+    const { EFFORT_WORDS, effortWord, effortInWords, effortColor } = await import('./effort.js')
+    for (const w of EFFORT_WORDS) expect(effortWord(w.rir)).toBe(w)
+    expect(effortWord(3).key).toBe('easy')
+    expect(effortWord(1.5).key).toBe('ok')
+    expect(effortWord(1).key).toBe('hard')
+    expect(effortWord(0).key).toBe('hard')
+    expect(effortWord(null)).toBe(null)
+    expect(new Set(EFFORT_WORDS.map(w => effortColor(w.rir))).size).toBe(3)
+    expect(effortInWords({ effortWords: true })).toBe(true)
+    expect(effortInWords({ effortWords: true, effort: 'rpe' })).toBe(false)
+    expect(effortInWords({ effort: 'rir' })).toBe(false)
+  })
+})
