@@ -36,10 +36,10 @@ import { effortColor, effortWord, effortInWords } from '../lib/effort.js'
 import Elapsed from '../components/Elapsed.jsx'
 import Icon from '../components/Icon.jsx'
 import { Button, Check, NumberField } from '../components/ui.jsx'
-import { defaultIncrement, weightIncrement, stepWeight } from '../lib/progression.js'
+import { defaultIncrement, weightIncrement, stepWeight, plannedOf } from '../lib/progression.js'
 import { withInferredWeight } from '../lib/infer-weight.js'
 import { progressionGuidance } from '../lib/progression-copy.js'
-import { buildPlannedEntry, buildSetupEntry, plannedConfigOf, builtOutOfProgression } from '../lib/session-start.js'
+import { atReps, buildPlannedEntry, buildSetupEntry, pickedToday, plannedConfigOf, builtOutOfProgression } from '../lib/session-start.js'
 import { routineChangesFromEntry, updateRoutineFromEntry } from '../lib/routines.js'
 import { sessionNoProg, setSessionNoProg, setEntryNoProg, joinSessionNoProg } from '../lib/session-noprog.js'
 import { glyphOf } from '../lib/glyphs.js'
@@ -1471,7 +1471,8 @@ function ActiveWorkout() {
   }
   // One added exercise's entry, inside an update: a planned session builds it the way its routine
   // would (prescription, reps source, target); freestyle reproduces what you did last time.
-  const buildAdded = (s, id, cfg0, { curRid, routine, freestyle, noProg }, typed = false) => {
+  // `reps`: today's, picked in the settings sheet for a lift on a rep range (sheets.jsx ExConfig `live`).
+  const buildAdded = (s, id, cfg0, { curRid, routine, freestyle, noProg }, typed = false, reps) => {
     // Read from before the session's day when it is logged into the past (sessionHistory).
     const past = sessionHistory(s)
     // A freestyle lift never logged opens at a weight read off a similar one (lib/infer-weight.js);
@@ -1483,11 +1484,11 @@ function ActiveWorkout() {
     // A lift added to a one-tap workout goes on the workout's progression, as the ones it picked do
     // (lib/session-start.js buildSetupEntry): taken as typed it showed the setup's placeholder target.
     const setupSeed = freestyle && modeOf(full) === 'reps' ? sessionConfig(past, id, s.active) : null
-    const built = setupSeed ? buildSetupEntry(past, full, setupSeed) : freestyle
-      ? { target: withMeaning(s, cfg, id), plan: null, sets: applyIntensifierPlan(buildSets(historyAs(past, id, dbLoadFor(s, full)), full, {
+    const built = setupSeed ? buildSetupEntry(past, full, setupSeed, reps) : freestyle
+      ? { target: withMeaning(s, atReps(cfg, reps), id), plan: null, ...(reps > 0 ? { planned: plannedOf(full) } : {}), sets: applyIntensifierPlan(buildSets(historyAs(past, id, dbLoadFor(s, full)), atReps(full, reps), {
         step: modeOf(full) === 'reps' ? (ownedWeightsFor(s, full) || weightIncrement(full, s.unit)) : defaultIncrement(id, s.unit), ...(typed ? { useTarget: true } : { preferLast: true }),
       }), full, dropGrid(s, full)) }
-      : buildPlannedEntry(past, full, routine, { noProg })
+      : buildPlannedEntry(past, full, routine, { noProg, ...pickedToday(full, reps) })
     return joinSessionNoProg(s.active, { id, ...built, ...(curRid ? { rid: curRid } : {}), ...(noProg ? { noProg: true } : {}) })
   }
   const addExercise = () => { const picker = addExerciseSheet((ex, quick) => {
@@ -1511,14 +1512,14 @@ function ActiveWorkout() {
     const seed = planned || (freestyle ? withSessionRest(freestyleConfig(sessionHistory(S), { id: ex.id, ...defaultConfig(ex.id) }), A) : null)
     // `typed`: the settings sheet's numbers, picked on purpose, so the rows open at them rather
     // than at last time's (a weight left on Auto still reads last time, buildSets useTarget).
-    const commit = (cfg, typed = false) => {
+    const commit = (cfg, typed = false, reps) => {
       picker.close()
       // The list shows it where it landed, once the closing picker has put the page back.
       revealCur.current = true
       if (focusMode) focusPointerEpoch.current++
       update(s => {
         const insertAt = insertionIndexAfterCurrentUnit(supersetUnits(s.active.entries), s.active.cur, s.active.entries.length)
-        s.active.entries.splice(insertAt, 0, buildAdded(s, ex.id, cfg, ctx, typed))
+        s.active.entries.splice(insertAt, 0, buildAdded(s, ex.id, cfg, ctx, typed, reps))
         s.active.cur = insertAt
         useUI.getState().shiftRestOwner(insertAt, 1)
       })
@@ -1530,7 +1531,7 @@ function ActiveWorkout() {
     // who wants to set sets/reps first.
     if (quick) { commit(seed || defaultConfig(ex.id), !!planned); useUI.getState().toast(t('“{0}” added to {1}', exerciseNameText(ex), routine ? routine.name : t('Freestyle'))) }
     // The confirm names what it changes: this workout, never the routine behind it.
-    else exConfigSheet(ex, null, cfg => commit(cfg, true), null, routine, seed, null, t('Add to this workout'))
+    else exConfigSheet(ex, null, (cfg, reps) => commit(cfg, true, reps), null, routine, seed, null, t('Add to this workout'), {})
   }) }
   // A combo (lib/combo.js): its exercises built as Add exercise builds each, given the combo's
   // rounds as their sets, and added after the current unit as one group.
@@ -1618,7 +1619,7 @@ function ActiveWorkout() {
     // The sheet opens at the plan's sets and reps rather than today's prescription (see
     // plannedConfigOf), so saving it unchanged rebuilds the rows the entry already has.
     const opened = plannedConfigOf(entry)
-    exConfigSheet(exOr(entryId), opened, cfg => {
+    exConfigSheet(exOr(entryId), opened, (cfg, picked) => {
       // Store updates clone the state tree. If this exact object is no longer at the captured
       // index, the list changed while the sheet was open; an id check alone cannot distinguish
       // duplicate occurrences of the same exercise, so fail closed before cloning again.
@@ -1653,7 +1654,13 @@ function ActiveWorkout() {
         // A weight changed in the sheet is the one you lift today, whatever the rule would pick.
         const typed = (cfg.weight || 0) !== (opened.weight || 0) ? (cfg.weight || 0) : null
         // So are reps changed in it: picked 10, the session asks for 10, not the bottom of the range.
-        const typedReps = cfg.reps > 0 && cfg.reps !== opened.reps ? cfg.reps : null
+        // On a rep range the sheet hands them over apart from the range (`picked`, null for none).
+        // Picked earlier in this workout, they stay today's when something else is saved; a new
+        // range starts over.
+        const sameRange = ['reps', 'repsMin', 'side'].every(k => (cfg[k] || null) === (opened[k] || null))
+        const earlier = freestyle ? activeEntry.target?.reps : activeEntry.plan?.typedReps
+        const typedReps = picked !== undefined ? picked ?? (sameRange ? earlier ?? null : null)
+          : cfg.reps > 0 && cfg.reps !== opened.reps ? cfg.reps : null
         const built = buildPlannedEntry(sessionHistory(s), full, activeRoutine, { noProg: freestyle || builtOutOfProgression(activeEntry, activeRoutine), typed, typedReps })
         const fresh = built.sets
         const doneWarm = activeEntry.sets.filter(x => x.done && isWarmupRow(x))
@@ -1668,7 +1675,7 @@ function ActiveWorkout() {
         else delete activeEntry.carried
         activeEntry.sets = [...doneWarm, ...freshWarm.slice(doneWarm.length), ...doneWork, ...freshWork.slice(doneWork.length)]
       })
-    }, null, routine)
+    }, null, routine, undefined, undefined, undefined, { reps: entry.target?.reps })
   }
 
   // Remove a whole exercise from the session. The confirmation always asks first; in a
@@ -1715,7 +1722,7 @@ function ActiveWorkout() {
       const ctx = addContext(u[0])
       const planned = ctx.freestyle ? sessionConfig(sessionHistory(S), ex.id, A) : null
       const seed = planned || (ctx.freestyle ? withSessionRest(freestyleConfig(sessionHistory(S), { id: ex.id, ...defaultConfig(ex.id) }), A) : null)
-      const commit = (cfg, typed = false) => {
+      const commit = (cfg, typed = false, reps) => {
         picker.close()
         const now = useStore.getState().S.active?.entries || []
         if (u.some((i, k) => now[i]?.id !== ids[k])) return
@@ -1728,7 +1735,7 @@ function ActiveWorkout() {
         revealCur.current = true
         update(s => {
           const at = Math.min(...u)
-          const built = buildAdded(s, ex.id, cfg, ctx, typed)
+          const built = buildAdded(s, ex.id, cfg, ctx, typed, reps)
           ;[...u].sort((a, b) => b - a).forEach(i => s.active.entries.splice(i, 1))
           s.active.entries.splice(at, 0, built)
           cleanupSg(s.active.entries)
@@ -1737,7 +1744,7 @@ function ActiveWorkout() {
         useUI.getState().toast(t('Combo replaced with “{0}”', exerciseNameText(ex)))
       }
       if (quick) commit(seed || defaultConfig(ex.id), !!planned)
-      else exConfigSheet(ex, null, cfg => commit(cfg, true), null, ctx.routine, seed, null, t('Use instead of the combo'))
+      else exConfigSheet(ex, null, (cfg, reps) => commit(cfg, true, reps), null, ctx.routine, seed, null, t('Use instead of the combo'), {})
     }, { title: t('Replace combo with'), like: A.entries[u[0]]?.id }) }
     const hasDone = u.some(i => (A.entries[i]?.sets || []).some(x => x.done))
     if (!hasDone) return pick()

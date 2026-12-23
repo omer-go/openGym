@@ -89,6 +89,18 @@ describe('Focus workout view', () => {
     expect(summary.textContent).not.toContain('today')
   })
 
+  it('shows the plan\'s rep range, whatever today\'s reps are inside it', () => {
+    const at = reps => {
+      mount({ id: SQUAT, target: { sets: 1, reps, repsMin: 12, weight: 95 }, planned: { sets: 1, reps: 20, repsMin: 12 }, plan: { kind: 'hold' }, sets: [{ w: 95, r: reps, done: false }] })
+      return container.querySelector('.focus-prescription').textContent
+    }
+    expect(at(15)).toContain('12–20 Reps')
+    // Outside it, today's reps on their own, with the plan's badge beside them.
+    const under = at(10)
+    expect(under).toContain('10 Reps')
+    expect(under).toContain('Plan: 1 × 12–20')
+  })
+
   it('offers the per-exercise progression switch and marks the current exercise', () => {
     mount({ id: SQUAT, target: { sets: 1, reps: 5, weight: 95 }, sets: [{ w: 95, r: 5, done: false }] })
 

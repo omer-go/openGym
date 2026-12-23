@@ -83,14 +83,18 @@ export function lastTop(last, per = 1) {
   return { w, reps, sets: (last.sets || []).length, d: last.d || null }
 }
 
-export function quickPicks({ ex, last, reps, unit, step = pickStep(ex, unit), per = 1 }) {
+/**
+ * `floor`: the bottom of the lift's rep range, given when the pick is today's reps inside it. More
+ * weight then goes back to the bottom of the range, not to its top. Per side, as `reps` is.
+ */
+export function quickPicks({ ex, last, reps, unit, step = pickStep(ex, unit), per = 1, floor = null }) {
   // `reps` and every rep count returned are per side when `per` is 2 (lastTop): "one more rep"
   // is one more with each arm, not one more on the total.
   const target = Math.max(1, Math.round(reps) || 10)
   const top = lastTop(last, per)
   if (!top) return { next: { w: startWeight(ex, unit), reps: target, why: 'start' }, same: null }
   const next = top.reps >= target
-    ? { w: snapWeight(top.w + step, step, unit), reps: target, why: 'hit' }
+    ? { w: snapWeight(top.w + step, step, unit), reps: floor > 0 ? Math.min(target, Math.round(floor)) : target, why: 'hit' }
     : { w: top.w, reps: Math.min(MAX_PICK_REPS, top.reps + 1), why: 'rep' }
   return { next, same: { w: top.w, reps: top.reps, sets: top.sets, d: top.d } }
 }

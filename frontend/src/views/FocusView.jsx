@@ -67,7 +67,11 @@ const addBurstTo = (row, restSec) => {
 
 function Prescription({ entry, setIdx, unit, fallbackRest, children }) {
   const target = entry.target || {}
-  const reps = target.repsMin > 0 ? `${target.repsMin}–${target.reps}` : target.reps > 0 ? String(target.reps) : ''
+  // The range is the plan's: today's reps are somewhere in it, not its top. Outside it, today's reps
+  // stand alone and the plan has its own badge (PlanBadge).
+  const range = entry.planned?.repsMin > 0 && target.reps > 0 ? entry.planned : target
+  const reps = range.repsMin > 0 && target.reps >= range.repsMin && target.reps <= range.reps ? `${range.repsMin}–${range.reps}`
+    : target.reps > 0 ? String(target.reps) : ''
   const load = target.weight > 0
     ? `@ ${fmtNum(target.weight)}${target.weightMax > target.weight ? `–${fmtNum(target.weightMax)}` : ''} ${unit}`
     : ''

@@ -1298,6 +1298,40 @@ describe('saving progression settings unchanged', () => {
     expect(after.plan.why[0]).toBe('Your reps for today, set by you.')
     expect(rows(after)).toEqual([[42.5, 10], [42.5, 10], [42.5, 10]])
   })
+
+  it('keeps the range when reps are picked for today, and the pick when something else is saved after', async () => {
+    const st = history({ id: BENCH, sets: 3, reps: 12, repsMin: 8, weight: 40, prog: 'double' }, 1)
+    await mount(buildCombinedEntries(st, ['A']).entries, 0, { routines: st.routines, workouts: st.workouts })
+    await pressProgression()
+    let [, opened, save] = mocks.exConfigSheet.mock.calls.at(-1)
+    // The sheet is told what the workout asks for today, apart from the range it opens on.
+    expect(mocks.exConfigSheet.mock.calls.at(-1)[8]).toEqual({ reps: 8 })
+    await act(async () => { save(unchanged(opened), 10) })
+    const planned = { sets: 3, reps: 12, repsMin: 8, weight: 40 }
+    expect(mocks.S.active.entries[0].planned).toEqual(planned)
+    expect(rows(mocks.S.active.entries[0])).toEqual([[42.5, 10], [42.5, 10], [42.5, 10]])
+    expect(container.querySelector('.planline')?.textContent).toBe('Plan: 3 × 8–12')
+
+    // Saved again with nothing picked: still 10 today.
+    await pressProgression()
+    ;[, opened, save] = mocks.exConfigSheet.mock.calls.at(-1)
+    expect(opened).toMatchObject({ reps: 12, repsMin: 8 })
+    expect(mocks.exConfigSheet.mock.calls.at(-1)[8]).toEqual({ reps: 10 })
+    await act(async () => { save({ ...unchanged(opened), sets: 2 }, null) })
+    expect(mocks.S.active.entries[0].planned).toEqual({ ...planned, sets: 2 })
+    expect(rows(mocks.S.active.entries[0])).toEqual([[42.5, 10], [42.5, 10]])
+  })
+
+  it('goes on from the reps picked for today, not from a changed plan', async () => {
+    const st = history({ id: BENCH, sets: 3, reps: 12, repsMin: 8, weight: 40, prog: 'double' }, 1)
+    await mount(buildCombinedEntries(st, ['A']).entries, 0, { routines: st.routines, workouts: st.workouts })
+    await pressProgression()
+    const [, opened, save] = mocks.exConfigSheet.mock.calls.at(-1)
+    await act(async () => { save(unchanged(opened), 10) })
+    const following = next(st)
+    expect(following.plan.why[0]).not.toContain('Plan changed')
+    expect(rows(following)).toEqual([[42.5, 11], [42.5, 11], [42.5, 11]])
+  })
 })
 
 describe('effort cell (colour-coded RIR/RPE quick picker)', () => {

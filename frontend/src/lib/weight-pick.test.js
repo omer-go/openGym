@@ -64,6 +64,12 @@ describe('quick picks', () => {
     const p = quickPicks({ ex: bar, last: last([[135, 8], [135, 6]]), reps: 8, unit: 'lb' })
     expect(p.next).toEqual({ w: 135, reps: 7, why: 'rep' })
   })
+  it('goes back to the bottom of the rep range with more weight, given one', () => {
+    const at = r => quickPicks({ ex: bar, last: last([[50, r], [50, r]]), reps: 12, unit: 'kg', floor: 8 }).next
+    expect(at(12)).toEqual({ w: 52.5, reps: 8, why: 'hit' })
+    // Inside the range it is one more rep, as without one.
+    expect(at(10)).toEqual({ w: 50, reps: 11, why: 'rep' })
+  })
   it('never suggests more than 20 reps', () => {
     expect(quickPicks({ ex: bar, last: last([[20, 20]]), reps: 30, unit: 'kg' }).next.reps).toBe(20)
   })

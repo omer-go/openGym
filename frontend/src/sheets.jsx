@@ -47,7 +47,7 @@ import { estimate1RM, best1RM, is1RMRecord, REP_CAP, formulaOf, FORMULA_NAMES } 
 import { exerciseHistory } from './lib/exercise-history.js'
 import { explainPlan } from './lib/plan-explain.js'
 import { isBellEx, dbLoadOf, dbLoadFor, withDbLoad, withDbBells, dbBellsOf, dbSideOf, withDbSide, bellsFor, unlabeledSessions, stampPastMeaning, withMeaning, historyAs, entryDbLoad, currentDbLoad, isOneArm, ownedWeightsFor, dumbbellsOf, ownsDumbbells, withDumbbells, presetWeights, cleanWeights } from './lib/dumbbells.js'
-import { policyFor, defaultIncrement, POLICIES_FOR, POLICY_NAME, POLICY_DESC, MAX_BW_SETS, MAX_TRIPLE_SETS, weightIncrement } from './lib/progression.js'
+import { policyFor, defaultIncrement, POLICIES_FOR, POLICY_NAME, POLICY_DESC, MAX_BW_SETS, MAX_TRIPLE_SETS, weightIncrement, plannedOf } from './lib/progression.js'
 import { normalizeRepRange, pickTopReps, repsForSides } from './lib/rep-range.js'
 import { isBackoff, backoffWeights } from './lib/backoff.js'
 import { isPyramid, normalizePyramid, normalizePyramidRest, normalizePyramidWeight, pyramidFromFlat, flatFromPyramid, pyramidLabel, PYRAMID_MAX, MAX_PYRAMID_SETS, PYRAMID_PRESETS } from './lib/pyramid.js'
@@ -75,7 +75,7 @@ import { useAutoMore } from './lib/use-auto-more.js'
 import { isFav, toggleFav, sortFavouritesFirst, sortYoursFirst } from './lib/favourites.js'
 import { isSkipped, skipIds, toggleSkip } from './lib/skipped.js'
 import { outgrown } from './lib/outgrown.js'
-import { buildSessionEntries, buildPlannedEntry, buildSetupEntry, builtOutOfProgression } from './lib/session-start.js'
+import { atReps, buildSessionEntries, buildPlannedEntry, buildSetupEntry, builtOutOfProgression, pickedToday } from './lib/session-start.js'
 import { finishCompare, finishCardio } from './lib/finish-compare.js'
 import { workoutFit, fitFileName } from './lib/fit-export.js'
 import { joinSessionNoProg } from './lib/session-noprog.js'
@@ -1605,15 +1605,18 @@ export function swapActiveWorkoutExercise(index) {
   // "+" on a row commits with the default config, exactly as it does in the add flows; tapping
   // the row still opens the config sheet first.
   // Worded for the session, not the routine: a routine stays as it is.
+  // The slot's routine goes with it, as in the add flow: on a routine that climbs a rep range the
+  // sheet then shows the range, and does not take a picked count for the whole of it.
+  const slotRoutine = S().routines?.find(r => r.id === active.entries[index].rid) || null
   // The settings sheet opens on what the slot would get anyway (slotConfig): a pick from it
   // is then taken as typed, warm-ups and rest included.
-  const picker = addExerciseSheet((ex, quick) => quick ? swapTo(ex, defaultConfig(ex.id)) : exConfigSheet(ex, null, cfg => swapTo(ex, cfg, true), null, null, slotConfig(S(), index, ex.id, defaultConfig(ex.id)).cfg, null, t('Use in this workout')), { title: t('Swap exercise'), like: active.entries[index].id })
-  function swapTo(ex, cfg, typed = false) {
+  const picker = addExerciseSheet((ex, quick) => quick ? swapTo(ex, defaultConfig(ex.id)) : exConfigSheet(ex, null, (cfg, reps) => swapTo(ex, cfg, true, reps), null, slotRoutine, slotConfig(S(), index, ex.id, defaultConfig(ex.id)).cfg, null, t('Use in this workout'), {}), { title: t('Swap exercise'), like: active.entries[index].id })
+  function swapTo(ex, cfg, typed = false, reps) {
     // The picker is a chooser here, not a stack you keep adding from: one swap, then back to
     // the workout, as the add flow does. A pick by hand starts a new
     // one-tap cycle from what was picked (swapOf cleared).
     picker.close()
-    swapEntryTo(index, ex, cfg, { swapOf: undefined }, undefined, typed)
+    swapEntryTo(index, ex, cfg, { swapOf: undefined }, undefined, typed, reps)
   }
 }
 
@@ -1649,7 +1652,8 @@ function slotConfig(st, index, id, cfg) {
   return { cfg: withSlotSettings({ ...cfg, id }, { id: current.id, ...(current.target || {}) }), typed: false }
 }
 
-function swapEntryTo(index, ex, picked, extra = {}, done, typed = false) {
+// `reps`: today's reps, picked in the settings sheet for a lift on a rep range (ExConfig `live`).
+function swapEntryTo(index, ex, picked, extra = {}, done, typed = false, reps) {
   const st = S()
   const current = st.active?.entries?.[index]
   if (!current) return
@@ -1680,12 +1684,12 @@ function swapEntryTo(index, ex, picked, extra = {}, done, typed = false) {
   // generator builds its lifts (lib/generate.js generatedEntries): built freestyle it would only
   // repeat last time's numbers.
   const programmed = freestyle && setup && current.noProg !== true && modeOf(full) === 'reps'
-    ? buildSetupEntry(past, full, seed) : null
+    ? buildSetupEntry(past, full, seed, reps) : null
   const built = programmed
     ? programmed
     : freestyle
-    ? { target: withMeaning(st, cfg, ex.id), plan: null, sets: applyIntensifierPlan(buildSets(historyAs(past, ex.id, dbLoadFor(st, full)), full, { step: (modeOf(full) === 'reps' && ownedWeightsFor(st, full)) || step, ...(typed ? { useTarget: true } : { preferLast: true }) }), full, dropGrid(st, full)) }
-    : buildPlannedEntry(past, full, slotRoutine, { noProg: builtOutOfProgression(current, slotRoutine) })
+    ? { target: withMeaning(st, atReps(cfg, reps), ex.id), plan: null, ...(reps > 0 ? { planned: plannedOf(full) } : {}), sets: applyIntensifierPlan(buildSets(historyAs(past, ex.id, dbLoadFor(st, full)), atReps(full, reps), { step: (modeOf(full) === 'reps' && ownedWeightsFor(st, full)) || step, ...(typed ? { useTarget: true } : { preferLast: true }) }), full, dropGrid(st, full)) }
+    : buildPlannedEntry(past, full, slotRoutine, { noProg: builtOutOfProgression(current, slotRoutine), ...pickedToday(full, reps) })
   const replacement = asComboSwap(current, {
     id: ex.id,
     ...built,
@@ -1909,7 +1913,12 @@ const perSideShown = (v, per) => (per > 1 && Number(v) > 0 ? Number(v) / per : v
 const perSideStored = (v, per) => (per > 1 && Number(v) > 0 ? Number(v) * per : v)
 
 export const MORE_KEY = 'gym_cfg_more'
-function ExConfig({ ex, existing, onSave, onDelete, onReplace, close, routine, initial, saveLabel }) {
+// `live`: the sheet of a lift in a running workout, `live.reps` the reps it asks for today (as
+// stored), if any. For a lift on a rep range the reps picked on the chips and the cards are then
+// today's reps: they are handed to onSave as its second argument (null when none were picked) and
+// the range stays as it is. It is changed under "Reps from" / "Reps up to". Elsewhere, in a routine,
+// picking reps sets the top of the range.
+function ExConfig({ ex, existing, onSave, onDelete, onReplace, close, routine, initial, saveLabel, live }) {
   const st = useStore(s => s.S)
   const cardio = isCardio(ex.id)
   const tags = muscleTagsOf(ex)
@@ -1963,10 +1972,18 @@ function ExConfig({ ex, existing, onSave, onDelete, onReplace, close, routine, i
     [picker, bw, st, ex.id, routine?.id, c.dbLoad])
   // Both read per side on a per-side lift (lib/weight-pick.js), the reps you count with each arm.
   const top = lastTop(last, per)
-  const quick = picker && !bw ? quickPicks({ ex, last, reps: perSideShown(c.reps, per), unit: st.unit, per }) : null
+  const liveRange = !!live && picker && ranged
+  // Today's reps, per side as shown. Not picked yet, they are the ones the workout already asks for,
+  // until the range is changed: what is asked today is then worked out again.
+  const [picked, setPicked] = useState(null)
+  const [openedRange] = useState(() => [c.reps, c.repsMin])
+  const todayReps = picked ?? (c.reps === openedRange[0] && c.repsMin === openedRange[1] && live?.reps > 0 ? perSideShown(live.reps, per) : null)
+  const quick = picker && !bw ? quickPicks({ ex, last, reps: perSideShown(c.reps, per), unit: st.unit, per, floor: liveRange ? perSideShown(c.repsMin, per) : null }) : null
   // A tap on a card is the whole job: those numbers, saved.
-  const save = (pick = null) => saveWith(pick ? { ...c, weight: pick.w, reps: perSideStored(pick.reps, per) } : c)
-  const saveWith = c => {
+  const save = (pick = null) => !pick ? saveWith(c)
+    : liveRange ? saveWith({ ...c, weight: pick.w }, pick.reps)
+      : saveWith({ ...c, weight: pick.w, reps: perSideStored(pick.reps, per) })
+  const saveWith = (c, today = picked) => {
     if (progressionStepInvalid) return
     close()
     const sets = Math.max(1, Math.round(c.sets) || (cardio ? 1 : 3))
@@ -2046,7 +2063,8 @@ function ExConfig({ ex, existing, onSave, onDelete, onReplace, close, routine, i
       if (c.backoff === true && backoffOffered(out, 'reps', ex, bw) && isBackoff({ ...out, backoff: true })) out.backoff = true
       // A pyramid has its own Max set for this, so the flag is not offered (or kept) there.
       if (!list.length) Object.assign(out, withFailure)
-      onSave(out)
+      if (liveRange) onSave(out, today > 0 ? perSideStored(today, per) : null)
+      else onSave(out)
     }
   }
   const label = saveLabel || (existing ? t('Save') : t('Add to routine'))
@@ -2055,15 +2073,19 @@ function ExConfig({ ex, existing, onSave, onDelete, onReplace, close, routine, i
   // "12/side" on a per-side lift, the reps one arm does.
   const repsShown = r => (per > 1 ? t('{0}/side', fmtNum(perSideShown(r, per))) : r)
   // What saving gives you, on the button: "3 × 135 lb × 8".
+  const summaryReps = !liveRange ? repsShown(c.reps)
+    : todayReps != null ? repsShown(perSideStored(todayReps, per))
+      : per > 1 ? t('{0}/side', `${perSideShown(c.repsMin, per)}–${perSideShown(c.reps, per)}`) : `${c.repsMin}–${c.reps}`
   const summary = !picker || restPause ? null
-    : !bw && c.weight > 0 ? `${setCount} × ${fmtPick(c.weight, repsShown(c.reps), st.unit)}` : `${setCount} × ${repsShown(c.reps)}`
+    : !bw && c.weight > 0 ? `${setCount} × ${fmtPick(c.weight, summaryReps, st.unit)}` : `${setCount} × ${summaryReps}`
   const setChips = [1, 2, 3, 4, 5, 6].concat(c.sets > 6 ? [c.sets] : [])
-  const shownReps = perSideShown(c.reps, per)
+  const shownReps = liveRange ? todayReps : perSideShown(c.reps, per)
   const repChipsBw = REP_CHIPS.concat(REP_CHIPS.includes(shownReps) || !(shownReps > 0) ? [] : [shownReps]).sort((x, y) => x - y)
-  const setReps = r => setC(x => {
-    const next = { ...x, reps: r }
-    return ranged ? { ...next, ...pickTopReps(r, x, perSide ? 2 : 1) } : next
-  })
+  // `r` as picked, per side on a per-side lift.
+  const pickReps = r => (liveRange ? setPicked(r) : setC(x => {
+    const reps = perSideStored(r, per)
+    return ranged ? { ...x, ...pickTopReps(reps, x, perSide ? 2 : 1) } : { ...x, reps }
+  }))
   // What is set under "More settings", so a closed section still says it is not empty.
   const moreBits = [
     c.warmupSets > 0 && `${t('Warm-up sets')}: ${c.warmupSets}`,
@@ -2087,13 +2109,13 @@ function ExConfig({ ex, existing, onSave, onDelete, onReplace, close, routine, i
       </div>
     </div>
     {picker && !bw && <WeightPicker ex={ex} unit={st.unit} weight={c.weight} reps={shownReps} repsLabel={per > 1 ? t('Reps per side') : null} fmtReps={per > 1 ? r => t('{0}/side', r) : undefined}
-      onWeight={w => setC(x => ({ ...x, weight: w }))} onReps={r => setReps(perSideStored(r, per))}
+      onWeight={w => setC(x => ({ ...x, weight: w }))} onReps={pickReps}
       quick={quick} onQuick={save} anchor={top ? top.w : quick?.next.w} last={top?.w || 0} />}
     {picker && bw && <div className="wpick">
       <div className="wlabel">{t('Reps')}</div>
       <div className="rgrid" role="group" aria-label={t('Reps')} style={{ '--n': repChipsBw.length }}>
         {repChipsBw.map(r => <button type="button" key={r} className={'chip' + (r === shownReps ? ' on' : '')} aria-pressed={r === shownReps}
-          onClick={() => setReps(perSideStored(r, per))}>{r}</button>)}
+          onClick={() => pickReps(r)}>{r}</button>)}
       </div>
     </div>}
     {picker && !restPause && <>
@@ -2327,7 +2349,7 @@ function ExConfig({ ex, existing, onSave, onDelete, onReplace, close, routine, i
       {c.intensifier?.type && <div className="small dim" style={{ marginTop: -2, marginBottom: 18 }}>
         {c.intensifier.type === 'dropset'
           ? t('Every set becomes a drop-set: after the main set, {0} drop(s) with no rest, each about {1}% lighter.', c.intensifier.count, c.intensifier.pct)
-          : t('Every set becomes rest-pause: {0} reps to start, then {1} more split into short bursts, {2}s rest before each, roughly halving each time.', c.reps || 0, c.intensifier.totalReps, c.intensifier.restSec)}
+          : t('Every set becomes rest-pause: {0} reps to start, then {1} more split into short bursts, {2}s rest before each, roughly halving each time.', (liveRange && todayReps != null ? perSideStored(todayReps, per) : c.reps) || 0, c.intensifier.totalReps, c.intensifier.restSec)}
       </div>}
     </>}
     {/* What a dumbbell weight means, for this routine's slot (cfg.dbLoad). Picking what the
@@ -2364,7 +2386,7 @@ function ExConfig({ ex, existing, onSave, onDelete, onReplace, close, routine, i
     {onDelete && <><div style={{ height: 8 }} /><Button variant="danger" onClick={() => { close(); onDelete() }}>{t('Remove from routine')}</Button></>}
   </>
 }
-export const exConfigSheet = (ex, existing, onSave, onDelete, routine, initial, onReplace, saveLabel) => ui().openSheet(close => <ExConfig ex={ex} existing={existing} initial={initial} onSave={onSave} onDelete={onDelete} onReplace={onReplace} routine={routine} saveLabel={saveLabel} close={close} />)
+export const exConfigSheet = (ex, existing, onSave, onDelete, routine, initial, onReplace, saveLabel, live) => ui().openSheet(close => <ExConfig ex={ex} existing={existing} initial={initial} onSave={onSave} onDelete={onDelete} onReplace={onReplace} routine={routine} saveLabel={saveLabel} live={live} close={close} />)
 
 /* ============================ glyph picker ============================ */
 // Grouped by what the glyph means for a training day, so picking one is a scan

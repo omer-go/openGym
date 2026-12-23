@@ -47,18 +47,23 @@ export function buildPlannedEntry(stored, cfg0, routine, { noProg = false, typed
   // `typedReps`: the reps picked in that sheet are today's too. Left to the prescription, a new
   // weight with a rep range opened at its bottom: 10 picked over a 10–15 range read as 5–10, and
   // the session asked for 5.
-  // Only where the rule would have asked for other reps: one that leaves the reps to the plan
+  // They are today's only: the plan (`planned` below) keeps the range in `cfg`.
+  // Only where the session would have opened at other reps: a rule that leaves the reps to the plan
   // (linear) already opens at the picked ones, and keeps its own word for the weight.
-  const ownReps = typedReps > 0 && modeOf(cfg) === 'reps' && prescribed.reps != null && prescribed.reps !== typedReps
-    && !(Array.isArray(prescribed.rowReps) && prescribed.rowReps.length)
+  const { rowReps, ...oneAim } = prescribed
+  const perRow = Array.isArray(rowReps) && rowReps.length > 0
+  const ownReps = typedReps > 0 && modeOf(cfg) === 'reps'
+    && (perRow ? rowReps.some(r => r !== typedReps) : (prescribed.reps ?? cfg.reps) !== typedReps)
   const plan = (typed != null || ownReps) && prescribed.kind !== 'off' && modeOf(cfg) === 'reps'
-    ? { ...prescribed, kind: 'hold',
+    // Triple progression's aim per set gives way to the one count picked for all of them.
+    ? { ...(ownReps ? oneAim : prescribed), kind: 'hold',
       ...(typed != null ? { weight: typed } : {}),
-      ...(ownReps ? { reps: typedReps } : {}),
+      ...(ownReps ? { reps: typedReps, typedReps } : {}),
       why: typed != null && ownReps ? ['Your weight and reps for today, set by you.']
         : typed != null ? ['Your weight for today, set by you.'] : ['Your reps for today, set by you.'] }
     : guess && prescribed.kind === 'first' ? { ...prescribed, why: [guess.reach === 3 ? 'Never logged, and nothing like it either, so this is a light weight to start from. Change it after the first set if it is too easy.' : guess.reach === 2 ? 'Never logged, so this is a guess from your {0}, a different lift for the same muscles ({1} {2} est. max here), started well under it.' : guess.reach === 1 ? 'Never logged, so this is a guess from your {0}, a close variant ({1} {2} est. max here), started a bit under it.' : 'Never logged, so this starts from your {0} ({1} {2} est. max), a little lighter.', EXIDX[guess.from]?.n || guess.from, guess.est, st.unit || 'kg'] }
-      : prescribed
+      // Built without a prescription, the pick is only kept, for the sheet to open on again.
+      : ownReps ? { ...prescribed, typedReps } : prescribed
   // The warm-up ramp and the prescription snap to the exercise's own increment (1.25 kg
   // plates exist), not the unit default; a timed exercise's `inc` is seconds, so it keeps the
   // default for its optional load.
@@ -69,7 +74,7 @@ export function buildPlannedEntry(stored, cfg0, routine, { noProg = false, typed
   const ramp = (modeOf(cfg) === 'reps' && ownedWeightsFor(st, cfg)) || step
   // Back-off sets step down from the top set by the exercise's own step (lib/backoff.js).
   const backoffStep = modeOf(cfg) === 'reps' && backoffStepOf(cfg, st.unit) ? step : 0
-  const built = applyPrescription(buildSets(st, cfg, { step: ramp, rid: routine?.id, useTarget: plan.kind === 'off', planReps }), plan, ramp, barFloor(st, cfg.id))
+  const built = applyPrescription(buildSets(st, ownReps && plan.kind === 'off' ? { ...cfg, reps: typedReps } : cfg, { step: ramp, rid: routine?.id, useTarget: plan.kind === 'off', planReps }), plan, ramp, barFloor(st, cfg.id))
   const rows = backoffStep ? applyBackoff(built, backoffStep) : built
   const sets = applyIntensifierPlan(rows, cfg, dropGrid(st, cfg))
   const target = { ...cfg }
@@ -80,6 +85,7 @@ export function buildPlannedEntry(stored, cfg0, routine, { noProg = false, typed
   if (bells) target.bells = bells
   if (plan.weight != null) target.weight = plan.weight
   if (plan.reps != null) target.reps = plan.reps
+  else if (ownReps) target.reps = typedReps
   if (plan.sec != null) target.sec = plan.sec
   if (plan.sets != null) target.sets = plan.sets
   // Triple progression's per-set aim (progression.js readSession grades by it). Only a session
@@ -109,13 +115,25 @@ export function buildPlannedEntry(stored, cfg0, routine, { noProg = false, typed
  * decides the weight and the reps from history; changed in the sheet, it is the weight for today
  * (buildPlannedEntry `typed`). Taken as typed whole, the entry showed the placeholder as its target:
  * 0 lb at the top of the rep range.
+ * `picked`: today's reps as the sheet hands them over for a lift on a rep range (null for none
+ * picked); the reps in `cfg` are then the top of its range, and no pick.
  */
-export function buildSetupEntry(stored, cfg, seed) {
+export function buildSetupEntry(stored, cfg, seed, picked) {
   const typed = seed && (cfg.weight || 0) !== (seed.weight || 0) ? (cfg.weight || 0) : null
   // Reps changed from the seed's are picked, as a weight is (buildPlannedEntry `typedReps`).
-  const typedReps = seed && cfg.reps > 0 && cfg.reps !== seed.reps ? cfg.reps : null
+  const typedReps = picked !== undefined ? picked : seed && cfg.reps > 0 && cfg.reps !== seed.reps ? cfg.reps : null
   return buildPlannedEntry(stored, cfg, null, { typed, typedReps })
 }
+
+/** `cfg` opened at today's picked `reps`, for a lift built from its own numbers alone; as it is with none. */
+export const atReps = (cfg, reps) => (reps > 0 ? { ...cfg, reps } : cfg)
+
+/**
+ * buildPlannedEntry's options for a lift put into a planned session from its settings sheet with
+ * `reps` picked for today: those reps, at the weight the sheet showed beside them. None picked,
+ * the routine's rule decides both.
+ */
+export const pickedToday = (cfg, reps) => (reps > 0 ? { typedReps: reps, typed: cfg.weight > 0 ? cfg.weight : null } : {})
 
 /**
  * What an exercise's settings sheet opens with in a running session: the entry's target with the
