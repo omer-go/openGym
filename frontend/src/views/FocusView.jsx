@@ -5,7 +5,7 @@ import { clampIncline, hasIncline, inclineFits, INCLINE_MAX, INCLINE_STEP } from
 import { exerciseNameFor, t } from '../lib/i18n.js'
 import { fmtDate, fmtNum, fmtPlate } from '../lib/format.js'
 import { EFFORT, effortOf, modeOf } from '../lib/history.js'
-import { lastEntryFor, pinnedNoteFor, setsRepsOf } from '../lib/history.js'
+import { isPerSide, lastEntryFor, pinnedNoteFor, setsRepsOf, sideReps } from '../lib/history.js'
 import { effortColor, rirOf } from '../lib/effort.js'
 import { progressionGuidance } from '../lib/progression-copy.js'
 import {
@@ -70,8 +70,11 @@ function Prescription({ entry, setIdx, unit, fallbackRest, children }) {
   // The range is the plan's: today's reps are somewhere in it, not its top. Outside it, today's reps
   // stand alone and the plan has its own badge (PlanBadge).
   const range = entry.planned?.repsMin > 0 && target.reps > 0 ? entry.planned : target
-  const reps = range.repsMin > 0 && target.reps >= range.repsMin && target.reps <= range.reps ? `${range.repsMin}–${range.reps}`
-    : target.reps > 0 ? String(target.reps) : ''
+  // Per side, as the rows below count them.
+  const perSide = isPerSide(target)
+  const shown = r => (perSide ? fmtNum(sideReps(r)) : String(r))
+  const reps = range.repsMin > 0 && target.reps >= range.repsMin && target.reps <= range.reps ? `${shown(range.repsMin)}–${shown(range.reps)}`
+    : target.reps > 0 ? shown(target.reps) : ''
   const load = target.weight > 0
     ? `@ ${fmtNum(target.weight)}${target.weightMax > target.weight ? `–${fmtNum(target.weightMax)}` : ''} ${unit}`
     : ''
@@ -79,7 +82,7 @@ function Prescription({ entry, setIdx, unit, fallbackRest, children }) {
     ? `RPE ${fmtNum(target.rpeMin)}${target.rpeMax > target.rpeMin ? `–${fmtNum(target.rpeMax)}` : ''}`
     : ''
   const rest = target.restSec > 0 ? `Rest ${target.restSec}s` : fallbackRest > 0 ? `Rest ${fallbackRest}s` : ''
-  const badges = [reps && `${reps} Reps`, load, rpe, rest, target.tempo].filter(Boolean)
+  const badges = [reps && (perSide ? t('{0}/side', `${reps} Reps`) : `${reps} Reps`), load, rpe, rest, target.tempo].filter(Boolean)
 
   return <div className="focus-prescription">
     <span className="focus-badge focus-progress">{setIdx + 1}/{entry.sets.length}</span>
@@ -98,7 +101,7 @@ function PlanBadge({ entry, mode }) {
     : today.reps == null || (planned.repsMin > 0 ? today.reps >= planned.repsMin && today.reps <= planned.reps : today.reps === planned.reps)
   if (todaySets === (planned.sets || 1) && inPlan)
     return entry.carried ? <span className="focus-badge plan">{t('reps from your last session')}</span> : null
-  return <span className="focus-badge plan">{t('Plan: {0}', setsRepsOf({ ...planned, mode }))}</span>
+  return <span className="focus-badge plan">{t('Plan: {0}', setsRepsOf({ ...planned, mode, side: today.side }))}</span>
 }
 
 function PlateBadge({ S, entry, set }) {

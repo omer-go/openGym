@@ -1246,6 +1246,18 @@ describe('saving progression settings unchanged', () => {
     return buildCombinedEntries(st, ['A']).entries[0]
   }
 
+  it('says a per-side plan and its raise in reps per side, as the rows count them', async () => {
+    const cfg = { id: BENCH, sets: 3, reps: 16, repsMin: 12, side: true, weight: 40, prog: 'double' }
+    const done = { sets: 3, reps: 16, repsMin: 12, side: true, weight: 40 }
+    const st = { unit: 'kg', exWeights: {}, routines: [{ id: 'A', name: 'A', ex: [cfg] }], workouts: [
+      { id: 'w1', d: '2026-08-01', routineIds: ['A'], entries: [{ id: BENCH, rid: 'A', target: done, planned: done, sets: Array.from({ length: 3 }, () => ({ w: 40, r: 16, done: true })) }] },
+    ] }
+    await mount(buildCombinedEntries(st, ['A']).entries, 0, { routines: st.routines, workouts: st.workouts })
+    expect(mocks.S.active.entries[0]).toMatchObject({ plan: { kind: 'up', reps: 12 }, planned: { reps: 16, repsMin: 12 } })
+    expect(container.querySelector('.planline')?.textContent).toContain('Plan: 3 × 6–8/side')
+    expect(container.querySelector('.progline')?.textContent).toContain('back to 6 reps')
+  })
+
   it('keeps a double-progression raise in place, and the next session builds on it', async () => {
     const st = history({ id: BENCH, sets: 3, reps: 12, repsMin: 8, weight: 40, prog: 'double' }, 1)
     const { before, opened, after } = await saveUnchanged(st)

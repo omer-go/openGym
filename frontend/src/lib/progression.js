@@ -16,7 +16,7 @@
 //   · fewer sets than prescribed                       → miss
 // So a session that fell apart can never advance the load as though it had succeeded.
 
-import { modeOf, repStep, rerampWarmups, isBw, isPerSide, entryExcluded, entryRoutineId } from './history.js'
+import { modeOf, repStep, rerampWarmups, isBw, isPerSide, sideReps, entryExcluded, entryRoutineId } from './history.js'
 import { isConditioning, isConditioningCfg } from './conditioning.js'
 import { EXIDX, isAssisted, isLoadedEq, defaultIncrement } from './exercises.js'
 import { isWarmupRow, isSideSet, syncSideAggregate, makeSideSet, isFailureSet } from './workout-model.js'
@@ -584,6 +584,10 @@ export function nextPrescription(S, cfg, routine) {
   // One step back, for a weight that proved too much (see overshot): the bell below, the grid
   // step below, or one step more help on an assistance machine.
   const oneDown = weight => (assisted ? addStep(weight, inc, inc) : owned ? ownedDown(owned, weight) ?? weight : Math.max(inc, addStep(weight, -inc, inc)))
+  // Reps as `why` says them. A per-side lift's target counts both sides together, but its rows
+  // count one, so "back to 12 reps" over rows of 6 read as a mistake. Text only: the
+  // prescription keeps the total.
+  const each = reps => (isPerSide(cfg) ? sideReps(reps) : reps)
   const planSets = Math.max(1, cfg.sets || 1)
   const toppedOut = (weight, extra = {}) => ({ policy, kind: 'hold', weight, ...extra, why: ['You’ve outgrown the rack: {0} {1} is your heaviest dumbbell, so the weight stays.', weight, unit] })
 
@@ -626,7 +630,7 @@ export function nextPrescription(S, cfg, routine) {
       const fit = cfg.reps > 0 ? manageableReps(sessions, planSets, repStep(cfg)) : null
       if (fit != null && fit < cfg.reps) {
         const reps = Math.max(Math.min(cfg.repsMin > 0 ? cfg.repsMin : 1, cfg.reps), fit)
-        return { policy, kind: 'hold', weight: 0, reps, why: ['Fell short at your limit, so {0} reps in every set this time.', reps] }
+        return { policy, kind: 'hold', weight: 0, reps, why: ['Fell short at your limit, so {0} reps in every set this time.', each(reps)] }
       }
       return { policy, kind: 'hold', weight: 0, reps: cfg.reps || undefined, why }
     }
@@ -644,7 +648,7 @@ export function nextPrescription(S, cfg, routine) {
       // were managed at another load.
       if (!set && overshot(sessions, planSets, range.repsMin)) {
         const dw = oneDown(last.weight)
-        if (dw !== last.weight) return { policy, kind: 'deload', weight: dw, reps: range.repsMin, why: ['Under {0} reps at your limit. Back to {1} {2} and build up again.', range.repsMin, dw, unit] }
+        if (dw !== last.weight) return { policy, kind: 'deload', weight: dw, reps: range.repsMin, why: ['Under {0} reps at your limit. Back to {1} {2} and build up again.', each(range.repsMin), dw, unit] }
       }
       // Every set last time already made the new plan's top: that weight is behind you, so the
       // new range starts one step up rather than asking fewer reps of the same load (12 done at
@@ -657,7 +661,7 @@ export function nextPrescription(S, cfg, routine) {
         const atLimit = (last.rows || []).some(x => x.rir != null && x.rir <= LIMIT_RIR)
         if (up > w0 && !((up - w0) / w0 > BIG_STEP && atLimit)) {
           const by = owned ? Math.round((up - w0) * 100) / 100 : inc
-          return { policy, kind: 'up', weight: up, reps: range.repsMin, why: ['New plan, and every set last time already made {0} reps. {1} {2} more, starting at {3} reps.', range.reps, by, unit, range.repsMin] }
+          return { policy, kind: 'up', weight: up, reps: range.repsMin, why: ['New plan, and every set last time already made {0} reps. {1} {2} more, starting at {3} reps.', each(range.reps), by, unit, each(range.repsMin)] }
         }
       }
       const fit = set ? null : manageableReps(sessions, planSets, repStep(cfg))
@@ -665,7 +669,7 @@ export function nextPrescription(S, cfg, routine) {
         : fit != null ? Math.min(range.reps, Math.max(range.repsMin, fit))
           // Reps to spare last time count here too: what the weakest set made plus what it had left.
           : Math.min(range.reps, Math.max(range.repsMin, reserveClimb(last, repStep(cfg)) ?? last.low + repStep(cfg)))
-      return { policy, kind: 'hold', ...held, reps: aim, why: fit != null ? ['Fell short at your limit, so {0} reps in every set this time.', aim] : why }
+      return { policy, kind: 'hold', ...held, reps: aim, why: fit != null ? ['Fell short at your limit, so {0} reps in every set this time.', each(aim)] : why }
     }
     return { policy, kind: 'hold', ...held, reps: cfg.reps || undefined, why }
   }
@@ -705,7 +709,7 @@ export function nextPrescription(S, cfg, routine) {
       const fit = manageableReps(sessions, reached, repStep(cfg))
       if (fit != null && fit < goal) {
         const reps = Math.max(Math.min(cfg.repsMin > 0 ? cfg.repsMin : 1, goal), fit)
-        return { policy, kind: 'hold', weight: 0, reps, ...keep, why: ['Fell short at your limit, so {0} reps in every set this time.', reps] }
+        return { policy, kind: 'hold', weight: 0, reps, ...keep, why: ['Fell short at your limit, so {0} reps in every set this time.', each(reps)] }
       }
     }
     if (!last.ok || goal <= 0) return { policy, kind: 'hold', weight: 0, reps: goal || undefined, ...keep, why: ['Bodyweight: same target again until every set is clean.'] }
@@ -716,14 +720,14 @@ export function nextPrescription(S, cfg, routine) {
     if (top > 0 && goal >= top) {
       const sets = reached + 1
       const bottom = Math.max(1, Math.min(cfg.reps || top, top))
-      if (sets <= MAX_BW_SETS) return { policy, kind: 'up', weight: 0, reps: bottom, sets, why: ['{0} reps in every set! Add a set and go back to {1}.', goal, bottom] }
+      if (sets <= MAX_BW_SETS) return { policy, kind: 'up', weight: 0, reps: bottom, sets, why: ['{0} reps in every set! Add a set and go back to {1}.', each(goal), each(bottom)] }
       // Out of sets worth adding: more volume is no longer the answer, load or a harder
       // variation is — and that is a decision for a person, not a policy.
-      return { policy, kind: 'hold', weight: 0, reps: goal, ...keep, why: ['{0} sets of {1}. Time to add weight or try a harder variation.', sets - 1, goal] }
+      return { policy, kind: 'hold', weight: 0, reps: goal, ...keep, why: ['{0} sets of {1}. Time to add weight or try a harder variation.', sets - 1, each(goal)] }
     }
     // Unilateral work steps by two, so the total stays even and both sides get the rep.
     const next = goal + repStep(cfg)
-    return { policy, kind: 'up', weight: 0, reps: next, ...keep, why: ['Bodyweight: every rep last time, so go for {0} this time.', next] }
+    return { policy, kind: 'up', weight: 0, reps: next, ...keep, why: ['Bodyweight: every rep last time, so go for {0} this time.', each(next)] }
   }
   // A loaded lift logged at 0 had its weight never typed in — a quick-added exercise starts at
   // 0 kg. Climbing its reps as though it were a push-up turned a 2 × 10 bench into 2 × 11, 12…
@@ -778,8 +782,8 @@ export function nextPrescription(S, cfg, routine) {
       target1RM: candidate.target1RM,
       deloadFactor: candidate.factor,
       why: held
-        ? ['Stuck for {0} sessions. Hold {1} {2} and use {3} reps.', stalls, candidate.weight, unit, candidate.reps]
-        : ['Stuck for {0} sessions. Epley deload to {1} {2} for {3} reps.', stalls, candidate.weight, unit, candidate.reps]
+        ? ['Stuck for {0} sessions. Hold {1} {2} and use {3} reps.', stalls, candidate.weight, unit, each(candidate.reps)]
+        : ['Stuck for {0} sessions. Epley deload to {1} {2} for {3} reps.', stalls, candidate.weight, unit, each(candidate.reps)]
     }
   }
 
@@ -804,8 +808,8 @@ export function nextPrescription(S, cfg, routine) {
       }
       if (dw == null) dw = easier(w)
       return out('deload', dw, startRows(bottom), assisted
-        ? ['Stuck for {0} sessions. Back to {1} {2} of help, start again at {3} sets of {4}.', stalls, dw, unit, setsMin, bottom]
-        : ['Stuck for {0} sessions. Deload to {1} {2} and start again at {3} sets of {4}.', stalls, dw, unit, setsMin, bottom])
+        ? ['Stuck for {0} sessions. Back to {1} {2} of help, start again at {3} sets of {4}.', stalls, dw, unit, setsMin, each(bottom)]
+        : ['Stuck for {0} sessions. Deload to {1} {2} and start again at {3} sets of {4}.', stalls, dw, unit, setsMin, each(bottom)])
     }
     // Short of the aims: the same sets and reps again. Unlike double progression nothing is cut,
     // and an added set is not taken away; more reps than before still counts (stallCount).
@@ -819,17 +823,17 @@ export function nextPrescription(S, cfg, routine) {
     const baseLow = Math.min(...got.slice(0, Math.min(n, setsMin)))
     if (n <= setsMin && baseLow < top) {
       const aim = climb(baseLow)
-      return out('hold', w, Array(Math.max(n, setsMin)).fill(aim), ['Same weight, aim for {0} reps in every set.', aim])
+      return out('hold', w, Array(Math.max(n, setsMin)).fill(aim), ['Same weight, aim for {0} reps in every set.', each(aim)])
     }
     const active = got[n - 1]
     if (n > setsMin && active < top) {
       const aim = climb(active)
-      return out('hold', w, [...got.slice(0, n - 1).map(() => top), aim], ['Same weight, aim for {0} reps on the last set.', aim])
+      return out('hold', w, [...got.slice(0, n - 1).map(() => top), aim], ['Same weight, aim for {0} reps on the last set.', each(aim)])
     }
-    if (n < setsMax) return out('up', w, [...got.map(() => top), bottom], ['{0} reps in every set! Add a set at {1} reps.', top, bottom])
+    if (n < setsMax) return out('up', w, [...got.map(() => top), bottom], ['{0} reps in every set! Add a set at {1} reps.', each(top), each(bottom)])
     return out('up', harder(w, inc), startRows(bottom), assisted
-      ? ['Top of the range on all {0} sets. {1} {2} less help, back to {3} sets of {4}.', n, inc, unit, setsMin, bottom]
-      : ['Top of the range on all {0} sets. {1} {2} more, back to {3} sets of {4}.', n, inc, unit, setsMin, bottom])
+      ? ['Top of the range on all {0} sets. {1} {2} less help, back to {3} sets of {4}.', n, inc, unit, setsMin, each(bottom)]
+      : ['Top of the range on all {0} sets. {1} {2} more, back to {3} sets of {4}.', n, inc, unit, setsMin, each(bottom)])
   }
 
   if (policy === 'double') {
@@ -850,15 +854,15 @@ export function nextPrescription(S, cfg, routine) {
       const atLimit = (last.rows || []).some(x => x.rir != null && x.rir <= LIMIT_RIR)
       const twice = !!prev && prev.weight === w && prev.ok && prev.low >= top
       if (!assisted && w > 0 && (up - w) / w > BIG_STEP && atLimit && !twice) {
-        return { policy, kind: 'hold', weight: w, reps: top, why: ['Top of the range, but at your limit and the next step is a big one. {0} reps once more first.', top] }
+        return { policy, kind: 'hold', weight: w, reps: top, why: ['Top of the range, but at your limit and the next step is a big one. {0} reps once more first.', each(top)] }
       }
       // Over owned bells the step is whatever the next one is: 9 → 11 is 2 kg, 18 → 19 is 1.
       const by = owned ? Math.round((up - w) * 100) / 100 : inc
       return {
         policy, kind: 'up', weight: up, reps: bottom,
         why: assisted
-          ? ['Top of the rep range in every set. {0} {1} less help, back to {2} reps.', inc, unit, bottom]
-          : ['Top of the rep range in every set. {0} {1} more, back to {2} reps.', by, unit, bottom]
+          ? ['Top of the rep range in every set. {0} {1} less help, back to {2} reps.', inc, unit, each(bottom)]
+          : ['Top of the rep range in every set. {0} {1} more, back to {2} reps.', by, unit, each(bottom)]
       }
     }
     if (stalls >= deloadAt) {
@@ -875,18 +879,18 @@ export function nextPrescription(S, cfg, routine) {
     // The weight itself was too much: one step back now, not after three more misses.
     if (overshot(sessions, planSets, bottom)) {
       const dw = oneDown(w)
-      if (dw !== w) return { policy, kind: 'deload', weight: dw, reps: bottom, why: ['Under {0} reps at your limit. Back to {1} {2} and build up again.', bottom, dw, unit] }
+      if (dw !== w) return { policy, kind: 'deload', weight: dw, reps: bottom, why: ['Under {0} reps at your limit. Back to {1} {2} and build up again.', each(bottom), dw, unit] }
     }
     // Short with reps still in reserve was a set cut short, not a failure: the same target.
     if (last.eased && last.goal > 0) {
       const same = Math.min(top, Math.max(bottom, last.goal))
-      return { policy, kind: 'hold', weight: w, reps: same, why: ['Short, but with reps in reserve. Same weight, {0} reps again.', same] }
+      return { policy, kind: 'hold', weight: w, reps: same, why: ['Short, but with reps in reserve. Same weight, {0} reps again.', each(same)] }
     }
     // Short at the limit: the reps every set can make, never more than was asked last time.
     const fit = manageableReps(sessions, planSets, repStep(cfg))
     if (fit != null) {
       const even = Math.min(top, Math.max(bottom, Math.min(fit, last.goal || fit)))
-      return { policy, kind: 'hold', weight: w, reps: even, why: ['Fell short at your limit, so {0} reps in every set this time.', even] }
+      return { policy, kind: 'hold', weight: w, reps: even, why: ['Fell short at your limit, so {0} reps in every set this time.', each(even)] }
     }
     // Every set done with reps to spare: climb by what was left, not by one (a set of 10 at RIR 3
     // was a set of 13). Enough to reach the top of the range is the top reached: the weight goes up.
@@ -899,15 +903,15 @@ export function nextPrescription(S, cfg, routine) {
         return {
           policy, kind: 'up', weight: up, reps: bottom,
           why: assisted
-            ? ['Every set with {0}+ reps in reserve, enough for the top of the range. {1} {2} less help, back to {3} reps.', left, inc, unit, bottom]
-            : ['Every set with {0}+ reps in reserve, enough for the top of the range. {1} {2} more, back to {3} reps.', left, by, unit, bottom]
+            ? ['Every set with {0}+ reps in reserve, enough for the top of the range. {1} {2} less help, back to {3} reps.', left, inc, unit, each(bottom)]
+            : ['Every set with {0}+ reps in reserve, enough for the top of the range. {1} {2} more, back to {3} reps.', left, by, unit, each(bottom)]
         }
       }
       const aim = Math.min(top, Math.max(bottom, spare))
-      return { policy, kind: 'hold', weight: w, reps: aim, why: ['Every set with {0}+ reps in reserve. Same weight, aim for {1} reps this time.', left, aim] }
+      return { policy, kind: 'hold', weight: w, reps: aim, why: ['Every set with {0}+ reps in reserve. Same weight, aim for {1} reps this time.', left, each(aim)] }
     }
     const aim = Math.min(top, Math.max(bottom, last.low + repStep(cfg)))
-    return { policy, kind: 'hold', weight: w, reps: aim, why: ['Same weight, aim for {0} reps this time.', aim] }
+    return { policy, kind: 'hold', weight: w, reps: aim, why: ['Same weight, aim for {0} reps this time.', each(aim)] }
   }
 
   // linear + greyskull
@@ -922,7 +926,7 @@ export function nextPrescription(S, cfg, routine) {
     return {
       policy, kind: 'up', weight: up,
       why: dbl
-        ? ['Last set hit {0} reps, twice the target! Take a double jump of {1} {2}.', last.amrap, step, unit]
+        ? ['Last set hit {0} reps, twice the target! Take a double jump of {1} {2}.', each(last.amrap), step, unit]
         : assisted
           ? ['Every rep last time. {0} {1} less help.', step, unit]
           : ['Every rep last time. {0} {1} more.', step, unit]

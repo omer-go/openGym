@@ -4,7 +4,7 @@
 // the last sessions set by set with their reps in reserve, and the figure the rule took from them.
 // Pure: no React, no store.
 import { sessionsFor, heldReps, reserveOf, POLICY_NAME, POLICY_DESC } from './progression.js'
-import { modeOf, isPerSide } from './history.js'
+import { modeOf, isPerSide, sideReps } from './history.js'
 import { historyAs, dbLoadFor } from './dumbbells.js'
 
 const round1 = v => Math.round(v * 10) / 10
@@ -34,17 +34,19 @@ export function explainPlan(H, entry, routine = null, n = 3) {
     ? { from: planned.repsMin, to: planned.reps } : null
   const sets = Math.max(1, target.sets || planned.sets || 1)
 
+  // Per side on a per-side lift, as the reason and the rows say them.
+  const each = r => (isPerSide(cfg) ? sideReps(r) : r)
   const facts = []
-  if (range && (plan.policy === 'double' || plan.policy === 'triple')) facts.push(['The weight goes up once every set reaches {0} reps.', range.to])
+  if (range && (plan.policy === 'double' || plan.policy === 'triple')) facts.push(['The weight goes up once every set reaches {0} reps.', each(range.to)])
   if (plan.policy === 'linear') facts.push(['The weight goes up after every session where every set makes its reps.'])
   if (last && mode === 'reps' && last.weight > 0) {
     const at = (last.rows || []).filter(x => x.w >= last.weight - 0.05)
-    if (at.length) facts.push(['Last time at {0} {1}: weakest set {2} reps.', last.weight, unit, Math.min(...at.map(x => x.r))])
+    if (at.length) facts.push(['Last time at {0} {1}: weakest set {2} reps.', last.weight, unit, each(Math.min(...at.map(x => x.r)))])
     const left = reserveOf(last)
     if (left != null) facts.push(['Fewest reps in reserve in a set last time: {0}.', left])
     if (plan.why[0] === FELL_SHORT) {
       const avg = heldReps(last, sets)
-      if (avg != null) facts.push(['Your sets at {0} {1} averaged {2} reps, so {3} is what every set can make.', last.weight, unit, round1(avg), plan.reps])
+      if (avg != null) facts.push(['Your sets at {0} {1} averaged {2} reps, so {3} is what every set can make.', last.weight, unit, round1(each(avg)), each(plan.reps)])
     }
   }
 
@@ -74,15 +76,17 @@ export function explainPlan(H, entry, routine = null, n = 3) {
  * target every set can make), or the plan's whole range when it decided none. `plan` is the
  * plan's range, only when `today` is a single count inside it. Glued together before, the plan's
  * floor and today's aim read as a new range: 8–11 for "aim for 11" on an 8–12 plan.
+ * Counts are per side on a per-side lift; the row adds the label.
  */
 export function aheadReps(entry) {
   const target = entry?.target || {}
   const planned = entry?.planned || {}
+  const each = r => String(isPerSide(target) ? sideReps(r) : r)
   const top = planned.reps ?? target.reps
   const floor = planned.reps != null ? planned.repsMin : target.repsMin
-  const range = floor > 0 && top > floor ? `${floor}–${top}` : top != null ? String(top) : ''
+  const range = floor > 0 && top > floor ? `${each(floor)}–${each(top)}` : top != null ? each(top) : ''
   const decided = entry?.plan?.reps != null && target.reps != null
   if (!decided) return { today: range, plan: null }
-  const today = String(target.reps)
+  const today = each(target.reps)
   return { today, plan: today === range ? null : range }
 }

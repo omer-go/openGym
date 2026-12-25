@@ -262,10 +262,12 @@ const HEAVY_BP = ['upper legs', 'lower legs', 'back', 'hips', 'glutes']
 
 // Default load step. Lower-body lifts take the bigger jump — that is the "lift-specific
 // increment" a linear program lives on; an exercise can override it with cfg.inc.
+// A dumbbell takes the small jump whatever it trains: bells come in small steps, and 25 to 35 lb
+// in one go is 40% more.
 // (progression.js re-exports this; it lives here so history.js can reach it without a cycle.)
 export function defaultIncrement(exId, unit) {
   const ex = EXIDX[exId]
-  const heavy = ex && HEAVY_BP.includes(ex.bp)
+  const heavy = ex && ex.eq !== 'dumbbell' && HEAVY_BP.includes(ex.bp)
   if (unit === 'lb') return heavy ? 10 : 5
   return heavy ? 5 : 2.5
 }

@@ -253,7 +253,7 @@ function ExerciseBlock({ entryIdx, compact, dense, editing, onToggle, onToggleSi
       ? t('today {0}', setsRepsOf({ mode, sets: todaySets, reps: today.reps, sec: today.sec, side: today.side ?? planned.side }))
       : entry.carried ? t('reps from your last session') : null
     return <div className="small dim planline" style={{ marginBottom: 4 }}>
-      {t('Plan: {0}', setsRepsOf({ ...planned, mode }))}{note ? ' · ' + note : ''}
+      {t('Plan: {0}', setsRepsOf({ ...planned, mode, side: today.side }))}{note ? ' · ' + note : ''}
       {/* Why today's numbers are what they are, from the history they were read off (sheets.jsx
           PlanExplain). One small (i), so the reasoning is a tap away without a block of text. */}
       {guidance && <button type="button" className="helpbtn planinfo" aria-label={t('Why these numbers')}

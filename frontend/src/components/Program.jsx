@@ -502,7 +502,7 @@ function AheadRow({ S, e }) {
   // (lib/plan-explain.js aheadReps): "3 × 11 · plan 8–12", never the floor glued to the aim.
   const reps = aheadReps(e)
   const how = e.target?.sec ? `${work.length} × ${fmtNum(e.target.sec)}s`
-    : `${work.length} × ${reps.today}` + (reps.plan ? ' · ' + t('plan {0}', reps.plan) : '')
+    : `${work.length} × ${reps.today && e.target?.side ? t('{0}/side', reps.today) : reps.today}` + (reps.plan ? ' · ' + t('plan {0}', reps.plan) : '')
   const w = work.find(x => x.w > 0)?.w
   const what = e.gen?.k ? t(e.gen.k === 'cardio' ? 'Cardio' : 'Stretching') : `${groupOf(e)} · ${how}` + (w ? ` · ${fmtNum(w)} ${S.unit}` : '')
   return <div className="item">

@@ -145,6 +145,14 @@ describe('defaultIncrement', () => {
     expect(defaultIncrement(LIFT, 'lb')).toBe(5)
     expect(defaultIncrement(HEAVY, 'lb')).toBe(10)
   })
+  it('keeps dumbbell lifts on the small jump, back and legs included', () => {
+    for (const bp of ['back', 'upper legs']) {
+      const id = EXDB.find(e => e.eq === 'dumbbell' && e.bp === bp).id
+      expect(defaultIncrement(id, 'lb')).toBe(5)
+      expect(defaultIncrement(id, 'kg')).toBe(2.5)
+      expect(weightIncrement({ id, inc: 10 }, 'lb')).toBe(10)
+    }
+  })
   it('falls back for an unknown exercise', () => {
     expect(defaultIncrement('nope', 'kg')).toBe(2.5)
   })
@@ -450,6 +458,17 @@ describe('double progression', () => {
     expect(p.kind).toBe('up')
     expect(p.weight).toBe(42.5)
     expect(p.reps).toBe(8)
+  })
+
+  it('says per-side reps in the reason and keeps the total in the prescription', () => {
+    const side = { ...cfg, reps: 16, repsMin: 12, side: true }
+    const target = { sets: 3, reps: 16, side: true }
+    const up = nextPrescription(hist(LIFT, [[40, 16, 16, 16]], target), side)
+    expect(up).toMatchObject({ kind: 'up', reps: 12 })
+    expect(up.why).toEqual(['Top of the rep range in every set. {0} {1} more, back to {2} reps.', 2.5, 'kg', 6])
+    const hold = nextPrescription(hist(LIFT, [[40, 12, 12, 12]], target), side)
+    expect(hold).toMatchObject({ kind: 'hold', reps: 14 })
+    expect(hold.why).toEqual(['Same weight, aim for {0} reps this time.', 7])
   })
 
   it('does not raise the weight for a session that only matched its own recorded target, short of the top of the range (issue #278)', () => {

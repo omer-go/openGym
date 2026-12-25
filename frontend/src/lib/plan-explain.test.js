@@ -32,6 +32,15 @@ describe('explainPlan', () => {
     expect(x.facts).toContainEqual(['Your sets at {0} {1} averaged {2} reps, so {3} is what every set can make.', 80, 'lb', 12.5, 12])
   })
 
+  it('says the facts per side on a per-side lift', () => {
+    const side = { ...cfg, reps: 16, repsMin: 12, side: true }
+    const h = { ...H, workouts: [{ d: '2026-12-03', entries: [{ id: ID, target: { sets: 1, reps: 16, side: true }, sets: [{ w: 60, r: 14, done: true }] }] }] }
+    const x = explainPlan(h, { id: ID, ...buildPlannedEntry(h, side, null) })
+    expect(x.perSide).toBe(true)
+    expect(x.facts).toContainEqual(['The weight goes up once every set reaches {0} reps.', 8])
+    expect(x.facts).toContainEqual(['Last time at {0} {1}: weakest set {2} reps.', 60, 'lb', 7])
+  })
+
   it('lists sessions newest first, at most n of them', () => {
     const more = { ...H, workouts: [
       { d: '2026-11-01', entries: [{ id: ID, target: { sets: 1, reps: 10 }, sets: [{ w: 60, r: 10, done: true }] }] },
@@ -61,6 +70,9 @@ describe('aheadReps', () => {
   })
   it('a plan without a range that today matches says it once', () => {
     expect(aheadReps(entry({ reps: 5 }, { sets: 3, reps: 5 }, { kind: 'up', reps: 5 }))).toEqual({ today: '5', plan: null })
+  })
+  it('counts one side of a per-side lift', () => {
+    expect(aheadReps(entry({ reps: 12, repsMin: 12, side: true }, { sets: 4, reps: 16, repsMin: 12 }, { kind: 'up', reps: 12 }))).toEqual({ today: '6', plan: '6–8' })
   })
   it('an entry built before plans were stamped reads its own target', () => {
     expect(aheadReps(entry({ reps: 12, repsMin: 8 }, undefined, null))).toEqual({ today: '8–12', plan: null })

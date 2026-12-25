@@ -101,6 +101,17 @@ describe('Focus workout view', () => {
     expect(under).toContain('Plan: 1 × 12–20')
   })
 
+  it('shows a per-side lift per side, in the prescription and the plan badge', () => {
+    const at = reps => {
+      mount({ id: SQUAT, target: { sets: 1, reps, side: true, weight: 95 }, planned: { sets: 1, reps: 16, repsMin: 12 }, plan: { kind: 'hold' }, sets: [{ w: 95, r: reps, done: false }] })
+      return container.querySelector('.focus-prescription').textContent
+    }
+    expect(at(12)).toContain('6–8 Reps/side')
+    const under = at(10)
+    expect(under).toContain('5 Reps/side')
+    expect(under).toContain('Plan: 1 × 6–8/side')
+  })
+
   it('offers the per-exercise progression switch and marks the current exercise', () => {
     mount({ id: SQUAT, target: { sets: 1, reps: 5, weight: 95 }, sets: [{ w: 95, r: 5, done: false }] })
 
