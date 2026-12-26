@@ -6,6 +6,7 @@ import { ACTIVITY_GROUPS } from '../lib/activities.js'
 import { doneBest, doneExercises, doneWorkouts, sortDone } from '../lib/done-exercises.js'
 import { exOr, searchExercises } from '../lib/exercises.js'
 import { groupOfExercise } from '../lib/muscle-colors.js'
+import { repsUnit } from '../lib/history.js'
 import { exCount, fmtDate, fmtNum } from '../lib/format.js'
 import { t, tn, exerciseNameFor, exerciseNameClass } from '../lib/i18n.js'
 import { tappable, useRevealActiveChip } from '../lib/use-sheet-keyboard.js'
@@ -48,14 +49,14 @@ export default function Done() {
     if (sections.at(-1)?.id !== x.d) sections.push({ id: x.d, n: fmtDate(x.d), rows: [] })
     sections.at(-1).rows.push(x)
   })
-  const unitOf = m => (m === 'weight' ? S.unit : m === 'reps' ? t('reps') : m === 'sec' ? 's' : t('min'))
+  const unitOf = ({ metric: m, perSide }) => (m === 'weight' ? S.unit : m === 'reps' ? repsUnit(perSide) : m === 'sec' ? 's' : t('min'))
   const row = x => {
     const times = x.count === 1 ? t('Once') : t('{0} times', fmtNum(x.count))
     return <div key={x.id} className="item" {...tappable(() => exerciseHistorySheet(x.id))}>
       <Thumb ex={x.ex} />
       <div className="grow"><div className={`tt ${exerciseNameClass(x.ex)}`}>{exerciseNameFor(x.ex)}</div>
         <div className="ss">{by === 'recent' ? groupName(x.group) + ' · ' + times : times + ' · ' + fmtDate(x.d)}</div></div>
-      {x.top && <span className="dn-best"><b>{fmtNum(x.top.best)} {unitOf(x.top.metric)}</b><span>{t('best')}</span></span>}
+      {x.top && <span className="dn-best"><b>{fmtNum(x.top.best)} {unitOf(x.top)}</b><span>{t('best')}</span></span>}
     </div>
   }
   return <>

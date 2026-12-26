@@ -8,6 +8,7 @@ import { MUSCLE_NAME, doneSetItems } from '../lib/muscles.js'
 import { EXIDX } from '../lib/exercises.js'
 import { primaryMuscleOf } from '../lib/strength-exercises.js'
 import { groupColor, mcStyle } from '../lib/muscle-colors.js'
+import { setRepsText } from '../lib/history.js'
 import { fmtNum, fmtDaysAgo, todayISO, isoOf } from '../lib/format.js'
 import { weeklyNeed, variantHistory } from '../lib/coverage.js'
 import { t, exerciseNameFor, exerciseNameClass } from '../lib/i18n.js'
@@ -151,7 +152,7 @@ export default function AddExerciseSheet({ onPick, onSearch, title, like, routin
         <div className="ss capitalize">{g.m?.length > 1 && !act ? t(MUSCLE_NAME[ex.tg] || ex.tg || ex.bp) + ' · ' : ''}{act?.id === 'stretching' ? t(MUSCLE_NAME[ex.tg] || ex.tg || ex.bp) : t(ex.eq)}{part && <b className="ax-fills"> · {t(part)}</b>}</div></div>
       <div className="ax-last">{last && act
         ? <span>{fmtDaysAgo(last.d)}</span>
-        : last ? <><b>{last.w > 0 ? `${fmtNum(last.w)} ${S.unit} × ${last.r ?? '–'}` : `× ${last.r ?? '–'}`}</b><span>{fmtDaysAgo(last.d)}</span></>
+        : last ? <><b>{last.w > 0 ? `${fmtNum(last.w)} ${S.unit} × ${setRepsText(last)}` : `× ${setRepsText(last)}`}</b><span>{fmtDaysAgo(last.d)}</span></>
         : <span className="ax-new">{t('New')}</span>}</div>
       {/* Same as the search picker's "+": adds at once with last time's (or the default) sets. */}
       <button className="iconbtn chev" aria-label={t('Add “{0}”', exerciseNameFor(ex))} style={{ padding: 8, margin: -8 }}

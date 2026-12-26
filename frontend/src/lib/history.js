@@ -1270,6 +1270,19 @@ export function metricEntriesForExercise(workout, exId) {
     .filter(item => item.rows.length || (item.mode === 'reps' && bestWeightForEntry(item.entry) > 0))
 }
 
+/** A logged set's reps as they were counted: "12", "12/side", or "L 12 / R 10" when the sides
+ *  differ (a side not done is a dash). */
+export function setRepsText(s) {
+  if (!isSideSet(s)) return s?.r == null ? '–' : fmtNum(s.r)
+  const { L, R } = s.sides
+  const none = !L.done && !R.done
+  if ((L.done && R.done || none) && Number(L.r) === Number(R.r)) return t('{0}/side', fmtNum(Number(L.r) || 0))
+  const one = side => (side.done || none ? fmtNum(Number(side.r) || 0) : '–')
+  return `${t('L')} ${one(L)} / ${t('R')} ${one(R)}`
+}
+/** The unit of a rep count: "reps", or "reps/side" for a lift logged one side at a time. */
+export const repsUnit = perSide => (perSide ? t('{0}/side', t('reps')) : t('reps'))
+
 /** Total reps from one completed row, counting only completed limbs of a per-side row. */
 export function completedRepsOf(set = {}) {
   if (isSideSet(set)) {

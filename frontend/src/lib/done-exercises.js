@@ -46,8 +46,8 @@ export const sortDone = (list, by) => [...list].sort(by === 'most'
   ? (a, b) => b.count - a.count || newest(a, b) || b.t - a.t
   : (a, b) => newest(a, b) || b.count - a.count || b.t - a.t)
 
-/** The best you have logged of it, as its history sheet says it: { metric, best }, or null when there is none. */
+/** The best you have logged of it, as its history sheet says it: { metric, best }, `perSide` when its reps are one side's, or null when there is none. */
 export function doneBest(S, x) {
   const h = exerciseHistory({ ...S, workouts: x.workouts }, x.id, { limit: 1 })
-  return h.best > 0 ? { metric: h.metric, best: h.best } : null
+  return h.best > 0 ? { metric: h.metric, best: h.best, ...(h.perSide ? { perSide: true } : {}) } : null
 }

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { useStore } from '../store/useStore.js'
 import { useUI } from '../store/useUI.js'
 import { t, tn, exerciseNameFor, exerciseNameClass } from '../lib/i18n.js'
+import { setsRepsOf } from '../lib/history.js'
 import { fmtNum, isoOf, todayISO } from '../lib/format.js'
 import { weightTrend } from '../lib/weight-trend.js'
 import { exOr, imgSrc } from '../lib/exercises.js'
@@ -60,7 +61,7 @@ function RoutinePreview({ routine }) {
       const ex = exOr(e.id)
       return <div key={i} className="item">
         <Thumb ex={ex} />
-        <div className="grow"><div className={'tt ' + exerciseNameClass(ex)}>{exerciseNameFor(ex)}</div><div className="ss">{e.sets} × {e.reps}</div></div>
+        <div className="grow"><div className={'tt ' + exerciseNameClass(ex)}>{exerciseNameFor(ex)}</div><div className="ss">{setsRepsOf(e)}</div></div>
       </div>
     })}</div>
   </>

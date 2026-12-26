@@ -28,7 +28,7 @@ describe('Stats mixed-entry metric contract', () => {
   it('uses the shared metric mode and occurrence helpers rather than entryMode as a chart gate', () => {
     expect(source).toContain('metricModeForEntry')
     expect(source).toContain('metricEntriesForExercise')
-    expect(source).toContain('completedRepsOf')
+    expect(source).toContain('repsEach')
     expect(source).toContain('bestWeightForEntry')
     expect(source).not.toContain('const loggedMode = entryMode(en)')
     expect(source).not.toContain('(en.topW || 0)')

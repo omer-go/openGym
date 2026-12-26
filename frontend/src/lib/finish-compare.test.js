@@ -30,4 +30,20 @@ describe('last time and next time on the finish summary (#324)', () => {
     expect(row.trend).toBeNull()
     expect(row.next).toBeNull()
   })
+  it('a per-side lift keeps its sides, counts a half-done set, and says its next reps are per side', () => {
+    const side = (l, r, rd = true) => ({ w: 60, r: l + r, done: rd, sides: { L: set(60, l), R: { w: 60, r, done: rd } } })
+    const cfg = { ...routine.ex[0], reps: 10, side: true }
+    const rt = { ...routine, ex: [cfg] }
+    const per = (id, d, sets) => { const w = workout(id, d, sets); w.entries[0].target = { ...cfg }; return w }
+    const prev = per('w1', '2026-10-01', [side(5, 5)]), now = per('w2', '2026-10-03', [side(5, 5), side(5, 5, false)])
+    const [row] = finishCompare({ unit: 'kg', routines: [rt], workouts: [prev, now], exWeights: {} }, now)
+    expect(row.today.map(s => s.r)).toEqual([10, 5])
+    expect(row.today[0].sides).toEqual(now.entries[0].sets[0].sides)
+    expect(row.next.side).toBe(true)
+  })
+  it('a lift switched to per side is compared by the reps of each side', () => {
+    const side = { w: 60, r: 10, done: true, sides: { L: set(60, 5), R: set(60, 5) } }
+    expect(trendOf([side], [set(60, 5)])).toBe(0)
+    expect(trendOf([set(60, 6)], [side])).toBe(1)
+  })
 })

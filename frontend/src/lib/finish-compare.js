@@ -2,19 +2,21 @@
 // previous session of the same exercise, and what the next session will open at. "Next" has no
 // rule of its own: it is buildPlannedEntry, the same call Start makes, run on the state right
 // after this workout was saved, so the summary cannot promise a number the next session won't.
-import { isWarmupRow, isFailureSet } from './workout-model.js'
+import { isWarmupRow, isFailureSet, isSideSet, hasCompletedWork, repsEach } from './workout-model.js'
 import { buildPlannedEntry } from './session-start.js'
-import { workoutAt, modeOf } from './history.js'
+import { workoutAt, modeOf, isPerSide, completedRepsOf } from './history.js'
 
 const workSets = entry => (Array.isArray(entry?.sets) ? entry.sets : [])
-  .filter(s => s && s.done && !isWarmupRow(s) && Number(s.r) > 0)
-  // `f`: taken to failure, so the summary can mark it; written only when true.
-  .map(s => ({ w: Number(s.w) || 0, r: Math.round(Number(s.r)), ...(isFailureSet(s) ? { f: true } : {}) }))
+  .filter(s => s && hasCompletedWork(s) && !isWarmupRow(s) && completedRepsOf(s) > 0)
+  // `f`: taken to failure, so the summary can mark it; `sides`: a per-side set's two, so it can
+  // print the reps of each. Both written only when there.
+  .map(s => ({ w: Number(s.w) || 0, r: Math.round(completedRepsOf(s)), ...(isSideSet(s) ? { sides: s.sides } : {}), ...(isFailureSet(s) ? { f: true } : {}) }))
 
 const top = sets => sets.reduce((m, s) => Math.max(m, s.w), 0)
-const reps = sets => sets.reduce((n, s) => n + s.r, 0)
+const reps = sets => sets.reduce((n, s) => n + repsEach(s), 0)
 
-/** -1, 0 or 1: today against last time, by the heaviest set first, then by total reps. */
+/** -1, 0 or 1: today against last time, by the heaviest set first, then by total reps (each side's, for a
+ *  per-side set, so a lift switched to or from per side still compares like with like). */
 export function trendOf(today, last) {
   if (!last?.length) return null
   const dw = top(today) - top(last)
@@ -53,7 +55,7 @@ export function finishCompare(st, w) {
           const kind = built.plan?.kind === 'deload' ? 'deload'
             : nw != null && nw > top(today) + 1e-9 ? 'up'
               : nw != null && nw < top(today) - 1e-9 ? 'down' : 'hold'
-          next = { w: nw ?? null, r: nr ?? null, sets: built.target?.sets ?? null, kind }
+          next = { w: nw ?? null, r: nr ?? null, sets: built.target?.sets ?? null, kind, ...(isPerSide(built.target) ? { side: true } : {}) }
         }
       } catch { /* a routine the builder cannot read keeps its row without a "next" */ }
     }

@@ -9,6 +9,7 @@ import { isCustomEx } from '../lib/exercises.js'
 import { roleChips } from '../lib/muscle-roles.js'
 import { groupColor, mcStyle } from '../lib/muscle-colors.js'
 import { doneBest, doneExercises, lastDone } from '../lib/done-exercises.js'
+import { repsUnit } from '../lib/history.js'
 import { exCount, fmtDate, fmtNum } from '../lib/format.js'
 import { t, exerciseNameFor, exerciseNameClass } from '../lib/i18n.js'
 import { MUSCLE_NAME } from '../lib/muscles.js'
@@ -327,7 +328,7 @@ function Card({ S, ex, was, onVerdict }) {
   const roles = roleChips(useMuscleRoles(ex.id))
   const logged = doneExercises(S).get(ex.id)
   const best = useMemo(() => logged && doneBest(S, logged), [logged])
-  const unit = best && { weight: S.unit, reps: t('reps'), sec: 's', min: t('min') }[best.metric]
+  const unit = best && { weight: S.unit, reps: repsUnit(best.perSide), sec: 's', min: t('min') }[best.metric]
   const [d, setD] = useState(null)
   const from = useRef(null)
   const down = e => {

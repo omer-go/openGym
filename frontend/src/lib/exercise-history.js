@@ -1,5 +1,5 @@
-import { metricEntriesForExercise, metricRowsForEntry, bestWeightForEntry, completedRepsOf, modeOf, workoutAt } from './history.js'
-import { completedVolumeOf } from './workout-model.js'
+import { metricEntriesForExercise, metricRowsForEntry, bestWeightForEntry, modeOf, workoutAt } from './history.js'
+import { completedVolumeOf, isSideSet, repsEach } from './workout-model.js'
 import { bestSetOf } from './onerm.js'
 import { beatsWeight } from './exercises.js'
 import { currentDbLoad, historyAs, volumeFactor, workoutAs } from './dumbbells.js'
@@ -57,7 +57,7 @@ export function exerciseHistory(S, exId, { limit = HISTORY_SESSIONS } = {}) {
   const valueOf = ({ en, rows }) => {
     if (metric === 'min') return rows.reduce((a, s) => a + (Number(s.min) || 0), 0)
     if (metric === 'sec') return Math.max(0, ...rows.map(s => Number(s.sec) || 0))
-    if (metric === 'reps') return Math.max(0, ...rows.map(completedRepsOf))
+    if (metric === 'reps') return Math.max(0, ...rows.map(repsEach))
     return bestWeightForEntry(en)
   }
 
@@ -83,6 +83,8 @@ export function exerciseHistory(S, exId, { limit = HISTORY_SESSIONS } = {}) {
   if (best <= 0) prId = null
 
   return {
+    // The latest session's: whether a rep count here is one side's.
+    ...(metric === 'reps' && logged.at(-1).rows.some(isSideSet) ? { perSide: true } : {}),
     mode, metric, best, prId, total: sessions.length,
     sessions: sessions.slice(-limit).reverse().map(s => ({ ...s, pr: s.id === prId })),
     points, e1rmPoints,
@@ -107,7 +109,7 @@ export function exerciseHistory(S, exId, { limit = HISTORY_SESSIONS } = {}) {
 export function bestSetFor(S, exId, mode = modeOf({ id: exId }), as) {
   const keys = s => mode === 'cardio' ? [Number(s.min) || 0, Number(s.speed) || 0]
     : mode === 'time' ? [Number(s.sec) || 0, Number(s.w) || 0]
-      : [Number(s.w) || 0, Number(s.r) || 0]
+      : [Number(s.w) || 0, repsEach(s)]
   const better = (a, b) => {
     const [a1, a2] = keys(a), [b1, b2] = keys(b)
     if (a1 !== b1) return mode === 'reps' ? beatsWeight(exId, a1, b1) : a1 > b1

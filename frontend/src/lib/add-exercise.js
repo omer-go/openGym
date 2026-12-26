@@ -119,12 +119,12 @@ function byPrimary(S) {
   return map
 }
 
-/** The heaviest set of an exercise's last session: { w, r, d }, or null when never logged. */
+/** The heaviest set of an exercise's last session: { w, r, d }, with a per-side set's `sides`, or null when never logged. */
 export function lastTopSet(S, id) {
   const last = lastEntryFor(S, id)
   if (!last) return null
   const top = last.sets.reduce((a, s) => (!a || (Number(s.w) || 0) > (Number(a.w) || 0) ? s : a), null)
-  return top ? { w: Number(top.w) || 0, r: top.r ?? null, d: last.d } : null
+  return top ? { w: Number(top.w) || 0, r: top.r ?? null, d: last.d, ...(top.sides ? { sides: top.sides } : {}) } : null
 }
 
 const STATUS_RANK = { '': 0, wk: 1, td: 2 }

@@ -288,4 +288,11 @@ describe('Max set records (Q20, Q21)', () => {
       { t: 2, y: 11, d: '2026-09-08', w: 80 },
     ])
   })
+  it('a per-side Max set counts the reps of one side, and says so', () => {
+    const src = workouts.find(w => maxRecordAt([w], LIFT, 0))
+    const w = structuredClone(src)
+    for (const e of w.entries) if (e.id === LIFT) e.sets = e.sets.map(s => ({ ...s, r: 14, sides: { L: { w: s.w, r: 7, done: true }, R: { w: s.w, r: 7, done: true } } }))
+    expect(maxRecordAt([w], LIFT, 0)).toMatchObject({ r: 7, side: true })
+    expect(maxRepsSeries([w], LIFT)[0]).toMatchObject({ y: 7, side: true })
+  })
 })

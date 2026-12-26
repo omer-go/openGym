@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useStore } from '../store/useStore.js'
 import { EXIDX, matchExercise, betterWeight, isAssisted, isCardio } from '../lib/exercises.js'
-import { lastBW, streakWeeks, setLabel, modeOf, effortOf, entriesForExercise, metricEntriesForExercise, metricModeForEntry, bestWeightForEntry, completedRepsOf, workoutDay, workoutAt } from '../lib/history.js'
+import { lastBW, streakWeeks, setLabel, modeOf, effortOf, entriesForExercise, metricEntriesForExercise, metricModeForEntry, bestWeightForEntry, repsUnit, workoutDay, workoutAt } from '../lib/history.js'
 import { fmtNum, fmtDate, fmtVol, todayISO, isoOf, exerciseNameText } from '../lib/format.js'
 import { speedUnitOf, speedLabel, toSpeed } from '../lib/speed.js'
 import { t, exerciseNameFor, exerciseNameClass, getLang } from '../lib/i18n.js'
@@ -34,7 +34,7 @@ import { weeklyTargets } from '../lib/goals.js'
 import { groupSplitPerWeek, groupSetsOfWeeklyPlan, splitTotals, roundSplit, partSplitOf, partGoalOf, partSets, helpedPartOf, GROUP_PARTS, SHOWN_PARTS } from '../lib/coverage.js'
 import { ADD_GROUPS, groupOfMuscle } from '../lib/add-exercise.js'
 import { tappable } from '../lib/use-sheet-keyboard.js'
-import { isWarmupRow } from '../lib/workout-model.js'
+import { isWarmupRow, isSideSet, repsEach } from '../lib/workout-model.js'
 import { conditioningWorkouts, strengthWorkouts } from '../lib/conditioning.js'
 
 // Set 1 to 5 on the per-set chart — system colours, so each line keeps its hue in dark mode.
@@ -623,8 +623,8 @@ export default function Stats() {
       // Unloaded reps work still has a current figure — its rep count. Without this the whole
       // picker label went blank and the exercise sorted to the bottom as if it had no history.
       if (mode === 'reps') {
-        const reps = Math.max(0, ...rows.map(completedRepsOf))
-        if (reps > 0) return { mx: reps, unit: t('reps') }
+        const reps = Math.max(0, ...rows.map(repsEach))
+        if (reps > 0) return { mx: reps, unit: repsUnit(rows.some(isSideSet)) }
       }
     }
     return { mx: 0, unit: S.unit }
@@ -657,7 +657,9 @@ export default function Stats() {
   const repsOnly = curEx && curMode === 'reps' && !workouts.some(w =>
     entriesForExercise(w, curEx).some(en => bestWeightForEntry(en) > 0))
   const metric = s => curCardio ? toSpeed(s.speed || 0, speedUnit) : curTimed ? (s.sec || 0) : (s.w || 0)
-  const exUnit = curCardio ? speedLabel(speedUnit) : curTimed ? 's' : repsOnly ? t('reps') : S.unit
+  // A one-arm or one-leg lift's reps are each side's, as they were counted.
+  const curReps = repsUnit(curEx && curMode === 'reps' && (workouts.map(w => metricDataOf(w, curEx)).findLast(d => d.mode === 'reps')?.rows || []).some(isSideSet))
+  const exUnit = curCardio ? speedLabel(speedUnit) : curTimed ? 's' : repsOnly ? curReps : S.unit
   let exPts = [], exList = [], exBest = 0
   if (curEx) {
     workouts.forEach(w => {
@@ -666,7 +668,7 @@ export default function Stats() {
         const doneSets = data.rows
         const representative = data.entries.at(-1)?.entry
         const mx = curMode === 'reps'
-          ? (repsOnly ? Math.max(0, ...doneSets.map(completedRepsOf)) : data.best)
+          ? (repsOnly ? Math.max(0, ...doneSets.map(repsEach)) : data.best)
           : Math.max(0, ...doneSets.map(metric))
         if (mx > 0) {
           exPts.push({ t: w.start, y: mx, d: w.d, sets: doneSets, target: representative?.target })
@@ -727,7 +729,7 @@ export default function Stats() {
       series: lines.map(l => ({ n: l.n, points: l.points, color: SET_COLORS[l.n - 1] })),
       anchors: sessions.map(s => ({
         t: s.t, d: s.d, y: Math.max(...s.sets.map(x => x.y)),
-        note: s.sets.filter(x => shown.has(x.n)).map(x => x.n + ': ' + (repsOnly ? x.r : fmtNum(x.w) + '×' + x.r)).join(' · '),
+        note: s.sets.filter(x => shown.has(x.n)).map(x => x.n + ': ' + (repsOnly ? fmtNum(x.r) : fmtNum(x.w) + '×' + fmtNum(x.r))).join(' · '),
       })),
       ns: lines.map(l => l.n),
       hidden,
@@ -813,9 +815,9 @@ export default function Stats() {
               {rangeTooShort
                 ? <div className="empty small">{t('Fewer than two workouts in this period. Pick a longer one.')}</div>
                 : onSets
-                ? <LineChart points={perSetChart.anchors} series={perSetChart.series} h={150} unit={perSet.metric === 'reps' ? t('reps') : S.unit} />
+                ? <LineChart points={perSetChart.anchors} series={perSetChart.series} h={150} unit={perSet.metric === 'reps' ? curReps : S.unit} />
                 : onMax
-                ? <LineChart points={maxChartPts} h={150} unit={t('reps')} color="var(--blue)" />
+                ? <LineChart points={maxChartPts} h={150} unit={curReps} color="var(--blue)" />
                 : onEff
                 ? <LineChart points={effPts} h={150} unit={hd} color="var(--yellow)" invert={kind === 'rir'} />
                 : <LineChart points={chartPts} h={150} unit={exUnit} color="var(--blue)" />}
@@ -828,7 +830,7 @@ export default function Stats() {
             <div style={{ marginTop: 8 }}>{exList.map((p, i) => <div key={i} className="row between small" style={{ padding: '6px 0', borderBottom: 'var(--hair) solid var(--sep)' }}>
               <span className="muted">{fmtDate(p.d, true)}</span><span>{p.sets.map(s => setLabel(curEx, s, p.target, speedUnit)).join('  ')}</span></div>)}</div>
             <div className="small dim" style={{ marginTop: 8 }}>
-              {onSets ? (perSet.metric === 'reps' ? t('Reps in each working set, one line per set number') : t('Estimated 1RM of each working set, one line per set number')) : onMax ? <>{t('Most reps in a Max set per workout')} · {t('Best:')}{' '}<b className="accent">{maxBest} {t('reps')}</b></> : onEff ? t('Average effort per workout') : onE1 ? t('Estimated 1RM per workout') : curCardio ? t('Top speed per workout') : curTimed ? t('Longest hold per workout') : repsOnly ? t('Most reps in a set per workout') : t('Best set weight per workout')}
+              {onSets ? (perSet.metric === 'reps' ? t('Reps in each working set, one line per set number') : t('Estimated 1RM of each working set, one line per set number')) : onMax ? <>{t('Most reps in a Max set per workout')} · {t('Best:')}{' '}<b className="accent">{fmtNum(maxBest)} {curReps}</b></> : onEff ? t('Average effort per workout') : onE1 ? t('Estimated 1RM per workout') : curCardio ? t('Top speed per workout') : curTimed ? t('Longest hold per workout') : repsOnly ? t('Most reps in a set per workout') : t('Best set weight per workout')}
               {onEff || onMax || onSets ? '' : <> · {t('Best:')}{' '}<b className="accent">{fmtNum(onE1 ? e1Best.est : exBest)} {onE1 ? S.unit : exUnit}</b></>}
             </div>
             {onSets && (perSet.drop || perSet.hidden > 0) && <div className="small dim" style={{ marginTop: 4 }}>

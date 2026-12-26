@@ -33,7 +33,7 @@ import { rolesLoaded } from '../lib/muscle-roles.js'
 import { exOr } from '../lib/exercises.js'
 import { MUSCLE_NAME } from '../lib/muscles.js'
 import { isWarmupRow } from '../lib/workout-model.js'
-import { doneUnits, workoutDuration, workoutVolume } from '../lib/history.js'
+import { defaultConfig, doneUnits, freestyleConfig, isPerSide, modeOf, setRepsText, workoutDuration, workoutVolume } from '../lib/history.js'
 import { Thumb } from './Media.jsx'
 import ComboSlot from './ComboSlot.jsx'
 import { comboSlots } from '../lib/combo.js'
@@ -155,8 +155,9 @@ const groupName = g => t(ADD_GROUPS.find(x => x.id === g)?.n || g)
 /** A plan program's settings in a line: goal · level · equipment · minutes. */
 const planSummary = pl => [t(SCHEMES[pl.goal]?.n), t(LEVELS[pl.level]?.n), t(EQUIPMENT[pl.equipment]?.n), t('{0} min', pl.minutes)].join(' · ')
 
-/** A program day's lift: sets × reps (a range) and its rest. */
-const liftLine = i => `${i.sets} × ${i.lo === i.hi ? i.lo : `${i.lo}–${i.hi}`}` + (i.rest ? ` · ${t('{0} rest', i.rest >= 120 && i.rest % 60 === 0 ? `${i.rest / 60} min` : `${i.rest}s`)}` : '')
+/** A program day's lift: sets × reps (a range, each side's for a one-arm lift) and its rest. */
+const liftReps = i => (i.lo === i.hi ? String(i.lo) : `${i.lo}–${i.hi}`)
+const liftLine = i => `${i.sets} × ${i.side ? t('{0}/side', liftReps(i)) : liftReps(i)}` + (i.rest ? ` · ${t('{0} rest', i.rest >= 120 && i.rest % 60 === 0 ? `${i.rest / 60} min` : `${i.rest}s`)}` : '')
 
 // A lift's swipe goes through this many of its equivalents, then See all.
 const SWAPS = 8
@@ -202,6 +203,9 @@ function SwapLift({ item, day, render, onSwap }) {
  * gains, drops and does other sets of.
  */
 function PreviewDay({ day, k, change, goal, onSwap }) {
+  const S = useStore(s => s.S)
+  // Logged per side or not, as the session will be (generate.js genConfig).
+  const sided = id => { const c = freestyleConfig(S, { id, ...defaultConfig(id) }); return modeOf(c) === 'reps' && isPerSide(c) }
   const [open, setOpen] = useState(k === 0)
   // The rest a lift will take in the session: at your own rest timer when you set one (generate.js genConfig).
   const mine = useStore(s => (s.S.restAll && s.S.restSec > 0 ? s.S.restSec : 0))
@@ -226,7 +230,7 @@ function PreviewDay({ day, k, change, goal, onSwap }) {
         <div className={'item plan-row' + (sw.from ? ' plan-swap-on' : isNew ? ' plan-added' : '')} data-swap={sw.at}>
           <Thumb ex={ex} />
           <div className="plan-row-n"><div className={`tt ${exerciseNameClass(ex)}`}>{exerciseNameFor(ex)}</div></div>
-          <div className="ss plan-row-m">{isNew && !sw.from && <span className="plan-tag on">{t('New')}</span>}{groupName(i.ex.p[0])} · {sets.has(i.ex.id) && <><s>{sets.get(i.ex.id)}</s> → </>}{liftLine({ sets: i.sets, ...restOf(i.rx) })}</div>
+          <div className="ss plan-row-m">{isNew && !sw.from && <span className="plan-tag on">{t('New')}</span>}{groupName(i.ex.p[0])} · {sets.has(i.ex.id) && <><s>{sets.get(i.ex.id)}</s> → </>}{liftLine({ sets: i.sets, ...restOf(i.rx), side: sided(ex.id) })}</div>
           {/* On the card sliding in too (no nav: inert), so it lines up with the one sliding out. */}
           <div className="plan-swap-nav" inert={sw.nav ? undefined : true}>
             {/* Always there, hidden until a swap, so a row keeps its size as you swipe. */}
@@ -629,7 +633,7 @@ function DoneDay({ S, item }) {
     <CoverageStrip groups={goalGroups(S)} adds={adds} goals={weeklyTargets(S)} label={t('Sets logged per group')} />
     <div className="list pday-lifts">{(w.entries || []).map((e, i) => {
       const ex = exOr(e.id)
-      const chips = workSets(e).filter(s => doneUnits(s)).map(s => (s.sec ? `${fmtNum(s.sec)}s` : `${s.w > 0 ? fmtNum(s.w) + ' ' : ''}× ${s.r ?? ''}`))
+      const chips = workSets(e).filter(s => doneUnits(s)).map(s => (s.sec ? `${fmtNum(s.sec)}s` : `${s.w > 0 ? fmtNum(s.w) + ' ' : ''}× ${setRepsText(s)}`))
       return <div key={e.id + i} className="item">
         <Thumb ex={ex} />
         <div className="grow"><div className={`tt ${exerciseNameClass(ex)}`}>{exerciseNameFor(ex)}</div>

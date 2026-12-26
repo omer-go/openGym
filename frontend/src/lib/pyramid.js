@@ -3,7 +3,7 @@
 // exercise is never progressed.
 // Imports nothing from history.js, which imports this module.
 import { t } from './i18n-core.js'
-import { isWarmupRow } from './workout-model.js'
+import { isWarmupRow, isSideSet, repsEach } from './workout-model.js'
 
 export const PYRAMID_MAX = 'max'
 export const MAX_PYRAMID_SETS = 10
@@ -98,14 +98,15 @@ export function pyramidRestFor(target, rows, i) {
 
 // ---- Max sets read back from history ----
 
-// Every completed Max set of an exercise, oldest first: { w, r, d, t }.
+// Every completed Max set of an exercise, oldest first: { w, r, d, t }. A per-side set's
+// `r` is one side's, marked `side`.
 function maxSetsOf(workouts, exId) {
   const out = []
   for (const w of workouts || []) {
     for (const en of w.entries || []) {
       if (en.id !== exId) continue
       for (const s of en.sets || []) {
-        if (s.max && s.done && s.r > 0 && !isWarmupRow(s)) out.push({ w: Number(s.w) || 0, r: s.r, d: w.d, t: w.start })
+        if (s.max && s.done && s.r > 0 && !isWarmupRow(s)) out.push({ w: Number(s.w) || 0, r: repsEach(s), d: w.d, t: w.start, ...(isSideSet(s) ? { side: true } : {}) })
       }
     }
   }
@@ -123,13 +124,13 @@ export function maxRecordAt(workouts, exId, w) {
   return best
 }
 
-/** Most reps in a Max set, per workout, for the Stats chart: [{ t, y, d, w }]. */
+/** Most reps in a Max set, per workout, for the Stats chart: [{ t, y, d, w }], `side` on a per-side one. */
 export function maxRepsSeries(workouts, exId) {
   const byWorkout = new Map()
   for (const s of maxSetsOf(workouts, exId)) {
     const key = s.t + '|' + s.d
     const cur = byWorkout.get(key)
-    if (!cur || s.r > cur.y) byWorkout.set(key, { t: s.t, y: s.r, d: s.d, w: s.w })
+    if (!cur || s.r > cur.y) byWorkout.set(key, { t: s.t, y: s.r, d: s.d, w: s.w, ...(s.side ? { side: true } : {}) })
   }
   return [...byWorkout.values()]
 }

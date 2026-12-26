@@ -200,6 +200,14 @@ export const hasCompletedWork = set => isSideSet(set)
   ? set.sides.L.done === true || set.sides.R.done === true
   : set?.done === true
 
+/** The reps of one set as each arm or leg did them: a per-side set stores both sides added up, so
+ *  this is their average over the sides done (8 and 7 give 7.5). Any other set's reps as they are. */
+export function repsEach(set) {
+  if (!isSideSet(set)) return Number(set?.r) || 0
+  const did = [set.sides.L, set.sides.R].filter(s => s.done === true)
+  return did.length ? did.reduce((n, s) => n + (Number(s.r) || 0), 0) / did.length : (Number(set.r) || 0) / 2
+}
+
 /** Actual completed load x reps; the scalar maximum weight is only a summary. */
 export function completedVolumeOf(set) {
   if (isSideSet(set)) return completedVolumeOf(set.sides.L) + completedVolumeOf(set.sides.R)

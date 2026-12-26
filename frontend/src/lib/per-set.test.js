@@ -26,10 +26,10 @@ describe('perSetSessions', () => {
     expect(perSetSessions(ws, LIFT)[0].sets.map(s => [s.n, s.y])).toEqual([[1, 60], [2, 60], [4, 50]])
   })
 
-  it('a per-side set is one set: its heavier done side, and the reps of both sides', () => {
+  it('a per-side set is one set: its heavier done side, and the reps of each', () => {
     const side = (lw, rw, extraR = {}) => ({ sides: { L: done(lw, 8), R: { ...done(rw, 7), ...extraR } } })
     const ws = [workout(1, '2026-09-01', entry([side(20, 20), side(18, 22, { done: false })]))]
-    expect(perSetSessions(ws, LIFT)[0].sets).toEqual([{ n: 1, y: 20, w: 20, r: 15 }, { n: 2, y: 18, w: 18, r: 8 }])
+    expect(perSetSessions(ws, LIFT)[0].sets).toEqual([{ n: 1, y: 20, w: 20, r: 7.5 }, { n: 2, y: 18, w: 18, r: 8 }])
   })
 
   it('a drop set is plotted at its main set; the drops do not become sets of their own', () => {
